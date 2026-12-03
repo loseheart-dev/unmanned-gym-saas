@@ -29,6 +29,8 @@ public enum ErrorCode {
     MERCHANT_BLOCKED(HttpStatus.FORBIDDEN, "该商家已限制本人预约"),
     BOOKING_RESTRICTED(HttpStatus.FORBIDDEN, "本人当前被限制在该商家预约"),
     OUTSTANDING_PAYMENT(HttpStatus.FORBIDDEN, "本人在该商家存在待缴费用"),
+    ORDER_ALREADY_USED(HttpStatus.CONFLICT, "订单已实际使用，不能按未使用取消"),
+    REFUND_EXCEEDS_PAID(HttpStatus.CONFLICT, "退款金额超过剩余可退"),
     DEPENDENCY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "依赖服务暂不可用"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "服务暂不可用");
 

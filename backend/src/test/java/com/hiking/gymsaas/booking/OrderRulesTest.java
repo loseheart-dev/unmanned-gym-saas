@@ -72,4 +72,31 @@ class OrderRulesTest {
         assertFalse(OrderRules.paymentAllowed(now, null));
         assertTrue(OrderRules.expired(now, null));
     }
+    @Test
+    void cancelModeFollowsApplicationTimeEligibility() {
+        LocalDateTime now = LocalDateTime.of(2026, 11, 25, 8, 0);
+        assertEquals(OrderRules.CancelMode.UNPAID_CANCEL, OrderRules.cancelMode("PENDING_PAYMENT", now.plusHours(2), now));
+        assertEquals(OrderRules.CancelMode.PAID_CANCEL, OrderRules.cancelMode("RESERVED", now.plusHours(2), now));
+        // 已开始但未入场：不支持自助退款（Q070），交商家处理
+        assertEquals(OrderRules.CancelMode.NOT_CANCELLABLE, OrderRules.cancelMode("RESERVED", now, now));
+        assertEquals(OrderRules.CancelMode.NOT_CANCELLABLE,
+                OrderRules.cancelMode("RESERVED", now.minusMinutes(1), now));
+        assertEquals(OrderRules.CancelMode.ALREADY_CANCELLED,
+                OrderRules.cancelMode("CANCELLED", now.plusHours(2), now));
+        assertEquals(OrderRules.CancelMode.ALREADY_CANCEL_PENDING,
+                OrderRules.cancelMode("CANCEL_PENDING", now.plusHours(2), now));
+        assertEquals(OrderRules.CancelMode.NOT_CANCELLABLE, OrderRules.cancelMode("IN_USE", now.plusHours(2), now));
+        assertEquals(OrderRules.CancelMode.NOT_CANCELLABLE, OrderRules.cancelMode("FINISHED", now, now));
+    }
+
+    @Test
+    void alreadyUsedOnlyForUsedOrClosedStatuses() {
+        assertTrue(OrderRules.alreadyUsed("IN_USE"));
+        assertTrue(OrderRules.alreadyUsed("FINISHED"));
+        assertTrue(OrderRules.alreadyUsed("NO_SHOW"));
+        assertTrue(OrderRules.alreadyUsed("NO_SHOW_PENDING"));
+        assertFalse(OrderRules.alreadyUsed("RESERVED"));
+        assertFalse(OrderRules.alreadyUsed("PENDING_PAYMENT"));
+        assertFalse(OrderRules.alreadyUsed("CANCELLED"));
+    }
 }

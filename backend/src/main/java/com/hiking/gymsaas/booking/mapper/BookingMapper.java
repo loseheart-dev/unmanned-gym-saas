@@ -88,6 +88,16 @@ public interface BookingMapper {
     int releaseCapacity(@Param("slotId") long slotId, @Param("merchantId") long merchantId,
                         @Param("storeId") long storeId);
 
+    /** 目标订单尚未完成的撤权/开门命令（Q071/Q072）：有则取消转处理中，不先退款释放。 */
+    @Select("SELECT COUNT(*) FROM device_operation WHERE order_id = #{orderId} AND user_id = #{userId} "
+            + "AND status IN ('PENDING','RUNNING','UNKNOWN')")
+    long pendingOrderOperations(@Param("orderId") long orderId, @Param("userId") long userId);
+
+    /** 订单是否已实际使用（有在店记录），用于 6.9 禁止把已使用伪造成未使用。 */
+    @Select("SELECT COUNT(*) FROM visit_session WHERE merchant_id = #{merchantId} AND user_id = #{userId} "
+            + "AND last_order_id = #{orderId} AND status = 'IN_STORE'")
+    long inStoreVisitsForOrder(@Param("orderId") long orderId, @Param("merchantId") long merchantId,
+                               @Param("userId") long userId);
     @Select("<script>SELECT id, name FROM store WHERE id IN "
             + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     List<StoreNameRow> storeNames(@Param("ids") List<Long> ids);

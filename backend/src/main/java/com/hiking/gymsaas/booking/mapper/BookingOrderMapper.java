@@ -31,6 +31,11 @@ public interface BookingOrderMapper extends BaseMapper<BookingOrder> {
     BookingOrder lockOrderScoped(@Param("id") long id, @Param("merchantId") long merchantId,
                                  @Param("userId") long userId);
 
+    /** 后台操作：按本商家锁定订单（用户来自订单行）。 */
+    @Select("SELECT * FROM booking_order WHERE id = #{id} AND merchant_id = #{merchantId} FOR UPDATE")
+    @ResultMap("bookingOrderRow")
+    BookingOrder lockOrderForAdmin(@Param("id") long id, @Param("merchantId") long merchantId);
+
     /** 确认支付：条件更新与截止判断在同一行锁内完成（严格早于截止）。 */
     @Update("UPDATE booking_order SET status = 'RESERVED', confirmed_at = #{now} "
             + "WHERE id = #{id} AND merchant_id = #{merchantId} AND user_id = #{userId} "
@@ -43,6 +48,73 @@ public interface BookingOrderMapper extends BaseMapper<BookingOrder> {
             + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
             + "WHERE id = #{id} AND status = 'PENDING_PAYMENT' AND capacity_held = 1")
     int cancelUnpaid(@Param("id") long id, @Param("now") LocalDateTime now, @Param("reason") String reason);
+
+    /** 6.5 顾客取消未支付订单：条件更新，天然与支付确认互斥。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} AND user_id = #{userId} "
+            + "AND status = 'PENDING_PAYMENT' AND capacity_held = 1")
+    int cancelUnpaidScoped(@Param("id") long id, @Param("merchantId") long merchantId,
+                           @Param("userId") long userId, @Param("now") LocalDateTime now,
+                           @Param("reason") String reason);
+
+    /** 6.5 顾客取消已支付未开始订单：只有未开始才允许自助取消并全额退款（Q069）。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} AND user_id = #{userId} "
+            + "AND status = 'RESERVED' AND capacity_held = 1 AND start_at > #{now}")
+    int cancelPaidScoped(@Param("id") long id, @Param("merchantId") long merchantId,
+                         @Param("userId") long userId, @Param("now") LocalDateTime now,
+                         @Param("reason") String reason);
+
+    /** 6.5 存在未完成的撤权/设备命令时转取消处理中，未知前不退款不释放（Q071/Q072）。 */
+    @Update("UPDATE booking_order SET status = 'CANCEL_PENDING', cancel_stage = 'REVOKE_PENDING', "
+            + "cancel_requested_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} AND user_id = #{userId} "
+            + "AND status = 'RESERVED' AND capacity_held = 1")
+    int markCancelPendingScoped(@Param("id") long id, @Param("merchantId") long merchantId,
+                                @Param("userId") long userId, @Param("now") LocalDateTime now,
+                                @Param("reason") String reason);
+
+    /** 6.9 商家故障取消未支付订单。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} "
+            + "AND status = 'PENDING_PAYMENT' AND capacity_held = 1")
+    int adminCancelUnpaid(@Param("id") long id, @Param("merchantId") long merchantId,
+                          @Param("now") LocalDateTime now, @Param("reason") String reason);
+
+    /** 6.9 商家故障取消已支付订单（允许已开始但未实际使用，Q073）。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} "
+            + "AND status = 'RESERVED' AND capacity_held = 1")
+    int adminCancelPaid(@Param("id") long id, @Param("merchantId") long merchantId,
+                        @Param("now") LocalDateTime now, @Param("reason") String reason);
+
+    /** 6.9 仍有未完成撤权时转取消处理中。 */
+    @Update("UPDATE booking_order SET status = 'CANCEL_PENDING', cancel_stage = 'REVOKE_PENDING', "
+            + "cancel_requested_at = #{now}, cancel_reason = #{reason} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} "
+            + "AND status = 'RESERVED' AND capacity_held = 1")
+    int adminMarkCancelPending(@Param("id") long id, @Param("merchantId") long merchantId,
+                               @Param("now") LocalDateTime now, @Param("reason") String reason);
+
+    /** 6.5 撤权/命令确认完成后收尾：CANCEL_PENDING 原子转 CANCELLED，重复收尾不再命中。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancelled_at = #{now} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} AND user_id = #{userId} "
+            + "AND status = 'CANCEL_PENDING' AND capacity_held = 1")
+    int settleCancelPendingScoped(@Param("id") long id, @Param("merchantId") long merchantId,
+                                   @Param("userId") long userId, @Param("now") LocalDateTime now);
+
+    /** 6.9 商家取消的撤权确认后收尾。 */
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+            + "cancelled_at = #{now} "
+            + "WHERE id = #{id} AND merchant_id = #{merchantId} "
+            + "AND status = 'CANCEL_PENDING' AND capacity_held = 1")
+    int adminSettleCancelPending(@Param("id") long id, @Param("merchantId") long merchantId,
+                                 @Param("now") LocalDateTime now);
 
     /** 过期候选：只返回待支付且已过截止的订单，批量回收名额。 */
     @Select("SELECT id FROM booking_order WHERE status = 'PENDING_PAYMENT' AND capacity_held = 1 "
