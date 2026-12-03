@@ -9,6 +9,9 @@ import com.hiking.gymsaas.booking.model.dto.OrderRequests;
 import com.hiking.gymsaas.booking.model.entity.BookingOrder;
 import com.hiking.gymsaas.booking.model.vo.OrderViews;
 import com.hiking.gymsaas.booking.service.OrderRules;
+import com.hiking.gymsaas.card.mapper.CardLedgerMapper;
+import com.hiking.gymsaas.card.mapper.CardMapper;
+import com.hiking.gymsaas.card.model.entity.CardLedger;
 import com.hiking.gymsaas.booking.service.OrderService;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
@@ -45,15 +48,20 @@ public class OrderServiceImpl implements OrderService {
     private final BookingOrderMapper orders;
     private final AdminOrderMapper adminOrders;
     private final PaymentService payments;
+    private final CardMapper cards;
+    private final CardLedgerMapper cardLedger;
     private final IdempotencyService idempotency;
     private final ObjectMapper json;
 
     public OrderServiceImpl(BookingMapper reader, BookingOrderMapper orders, AdminOrderMapper adminOrders,
-                            PaymentService payments, IdempotencyService idempotency, ObjectMapper json) {
+                            PaymentService payments, CardMapper cards, CardLedgerMapper cardLedger,
+                            IdempotencyService idempotency, ObjectMapper json) {
         this.reader = reader;
         this.orders = orders;
         this.adminOrders = adminOrders;
         this.payments = payments;
+        this.cards = cards;
+        this.cardLedger = cardLedger;
         this.idempotency = idempotency;
         this.json = json;
     }
@@ -109,19 +117,41 @@ public class OrderServiceImpl implements OrderService {
                         throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
                     }
 
+                    // 6.1 卡预约：本人有效卡、整段有效、未冻结/未用完；卡订单无现金应付
+                    String benefitType = input.benefitType();
+                    Long memberCardId = input.memberCardId() == null || input.memberCardId().isBlank()
+                            ? null : Ids.parse(input.memberCardId());
+                    if ("TIME_FEE".equals(benefitType)) {
+                        if (memberCardId != null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+                    } else {
+                        if (memberCardId == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+                        var card = cards.cardForOwner(memberCardId, userId);
+                        if (card == null || !card.getMerchantId().equals(merchantId)) {
+                            throw new BusinessException(ErrorCode.NOT_FOUND);
+                        }
+                        if (!"ACTIVE".equals(card.getStatus())
+                                || card.getValidFrom() == null || card.getValidTo() == null
+                                || card.getValidFrom().isAfter(slot.getStartAt())
+                                || !card.getValidTo().isAfter(slot.getEndAt())
+                                || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
+                            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                        }
+                    }
+
                     var order = new BookingOrder();
                     order.setMerchantId(merchantId);
                     order.setStoreId(store.getId());
                     order.setUserId(userId);
                     order.setSlotId(slotId);
                     order.setOrderNo(OrderRules.orderNo(now));
-                    order.setBenefitType("TIME_FEE");
+                    order.setBenefitType(benefitType);
                     order.setStartAt(slot.getStartAt());
                     order.setEndAt(slot.getEndAt());
                     order.setPayDeadline(OrderRules.payDeadline(now, slot.getStartAt()));
                     // 金额取该时段价格（4.15 可按时段调价），回退门店默认价；客户端永远不能传入金额
-                    order.setBaseAmountCent(slot.getPriceCent() != null ? slot.getPriceCent()
-                            : OrderRules.baseAmount(store));
+                    order.setBaseAmountCent("TIME_FEE".equals(benefitType)
+                            ? (slot.getPriceCent() != null ? slot.getPriceCent() : OrderRules.baseAmount(store))
+                            : 0L);
                     order.setOvertimePriceCent(store.getOvertimePriceCent());
                     order.setOvertimeCapCent(store.getOvertimeCapCent());
                     order.setRuleSnapshot(json.valueToTree(OrderRules.ruleSnapshot(store, merchant.name())));
@@ -129,11 +159,75 @@ public class OrderServiceImpl implements OrderService {
                     order.setCapacityHeld(true);
                     order.setCancelStage("NONE");
                     order.setReviewRequired(false);
+                    order.setMemberCardId(memberCardId);
                     orders.insert(order);
                     return new IdempotencyService.Outcome<>(201, view(order, store.getName()));
                 });
     }
 
+    @Override
+    public IdempotencyService.Outcome<OrderViews.OrderConfirmation> benefitConfirmation(String orderId,
+            String key) {
+        long userId = CurrentIdentity.customer().id();
+        long id = Ids.parse(orderId);
+        return idempotency.execute("confirmCardBenefit", "POST",
+                "/api/v1/app/orders/" + id + "/benefit-confirmation", key, Map.of(),
+                OrderViews.OrderConfirmation.class, () -> {
+                    var order = orders.selectById(id);
+                    if (order == null || !order.getUserId().equals(userId)) {
+                        throw new BusinessException(ErrorCode.NOT_FOUND);
+                    }
+                    if ("RESERVED".equals(order.getStatus())) {
+                        return new IdempotencyService.Outcome<>(200,
+                                new OrderViews.OrderConfirmation(storeView(order), null, true));
+                    }
+                    if (!"PENDING_PAYMENT".equals(order.getStatus())
+                            || !List.of("COUNT_CARD", "MONTH_CARD").contains(order.getBenefitType())
+                            || order.getMemberCardId() == null) {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    }
+                    var card = cards.lockCard(order.getMemberCardId(), userId);
+                    if (card == null || !card.getMerchantId().equals(order.getMerchantId())) {
+                        throw new BusinessException(ErrorCode.NOT_FOUND);
+                    }
+                    LocalDateTime now = reader.lockedNow();
+                    if (!now.isBefore(order.getPayDeadline())) {
+                        throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
+                    }
+                    if (!"ACTIVE".equals(card.getStatus())
+                            || card.getValidFrom() == null || card.getValidTo() == null
+                            || card.getValidFrom().isAfter(order.getStartAt())
+                            || !card.getValidTo().isAfter(order.getEndAt())
+                            || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    }
+                    String kind = "COUNT_CARD".equals(card.getCardType()) ? "DEBIT" : "COVER";
+                    int delta = "COUNT_CARD".equals(card.getCardType()) ? -1 : 0;
+                    if (delta < 0) {
+                        card.setRemainingCount(card.getRemainingCount() - 1);
+                        cards.updateById(card);
+                    }
+                    var entry = new CardLedger();
+                    entry.setMerchantId(card.getMerchantId());
+                    entry.setUserId(userId);
+                    entry.setMemberCardId(card.getId());
+                    entry.setOrderId(order.getId());
+                    entry.setBusinessKey("ORDER_BENEFIT:" + order.getId());
+                    entry.setKind(kind);
+                    entry.setCountDelta(delta);
+                    entry.setReason("卡预约确认");
+                    cardLedger.insert(entry);
+                    order.setStatus("RESERVED");
+                    order.setConfirmedAt(now);
+                    orders.updateById(order);
+                    return new IdempotencyService.Outcome<>(200,
+                            new OrderViews.OrderConfirmation(storeView(order), null, true));
+                });
+    }
+
+    private OrderViews.Order storeView(BookingOrder order) {
+        return withStoreNames(List.of(order)).get(0);
+    }
     @Override
     public PageResult<OrderViews.Order> listMine(PageQuery query, String status) {
         long userId = CurrentIdentity.customer().id();
@@ -245,7 +339,8 @@ public class OrderServiceImpl implements OrderService {
                 at(order.getPayDeadline()), order.getStatus(), Boolean.TRUE.equals(order.getCapacityHeld()),
                 at(order.getConfirmedAt()), order.getCancelStage(), at(order.getCancelRequestedAt()),
                 at(order.getCancelledAt()), order.getCancelReason(), Boolean.TRUE.equals(order.getReviewRequired()),
-                order.getRuleSnapshot(), "MOCK");
+                order.getRuleSnapshot(), "MOCK",
+                order.getMemberCardId() == null ? null : order.getMemberCardId().toString());
     }
 
     private OrderViews.Payment payment(PaymentRecord record) {
