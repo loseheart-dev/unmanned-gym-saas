@@ -18,6 +18,7 @@ public enum ErrorCode {
     INVALID_TIME_RANGE(HttpStatus.UNPROCESSABLE_ENTITY, "时间范围不合法"),
     PREVIEW_STALE(HttpStatus.CONFLICT, "规则预览已过期，请重新预览"),
     RULE_CONFLICT(HttpStatus.CONFLICT, "规则变更与已有承诺冲突"),
+    REVIEW_DEPENDENCY(HttpStatus.CONFLICT, "待办关联业务仍有未完成依赖"),
     SLOT_COMMITTED(HttpStatus.CONFLICT, "该时段已被承诺，不能修改"),
     OCCUPANCY_UNKNOWN(HttpStatus.CONFLICT, "当前在场人数无法确认容量安全"),
     FILE_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "上传文件过大"),
