@@ -34,6 +34,11 @@ public class OrderController {
         return ApiResponse.ok(orders.listMine(page, status));
     }
 
+    @PostMapping("/{orderId}/benefit-confirmation")
+    public ApiResponse<OrderViews.OrderConfirmation> benefitConfirmation(@PathVariable String orderId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        return ApiResponse.ok(orders.benefitConfirmation(orderId, key).data());
+    }
     @GetMapping("/{orderId}")
     public ApiResponse<OrderViews.Order> detail(@PathVariable String orderId) {
         return ApiResponse.ok(orders.getMine(orderId));
