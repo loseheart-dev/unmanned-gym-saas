@@ -16,6 +16,9 @@ public interface OrderService {
 
     IdempotencyService.Outcome<OrderViews.OrderConfirmation> mockPayment(String orderId, String key);
 
+    /** 6.8 确认卡预约权益：仅 COUNT_CARD/MONTH_CARD，扣次/月卡覆盖后转 RESERVED。 */
+    IdempotencyService.Outcome<OrderViews.OrderConfirmation> benefitConfirmation(String orderId, String key);
+
     PageResult<OrderViews.Order> adminList(PageQuery query, String storeId, String status);
 
     OrderViews.Order adminGet(String orderId);
