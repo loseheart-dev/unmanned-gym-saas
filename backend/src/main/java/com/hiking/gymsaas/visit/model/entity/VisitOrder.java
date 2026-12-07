@@ -50,6 +50,15 @@ public class VisitOrder {
     private LocalDateTime usedTo;
 
     // 由数据库UTC会话生成，避免应用时间覆盖事实创建/更新时间。
+    @TableField(value = "voided_at")
+    private LocalDateTime voidedAt;
+
+    @TableField(value = "voided_by_revision_id")
+    private Long voidedByRevisionId;
+
+    @TableField(value = "active_order_id", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long activeOrderId;
+
     @TableField(value = "created_at", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime createdAt;
 

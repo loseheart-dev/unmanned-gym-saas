@@ -83,6 +83,19 @@ public class WalletServiceImpl implements WalletService {
 
     private String string(Long value) { return value == null ? null : value.toString(); }
 
+    @Override
+    public void creditForRefund(long userId, long orderId, long amountCent, long paymentRecordId,
+                                String businessKey) {
+        var account = wallets.lockAccount(userId);
+        if (account == null) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        long after = account.balance() + amountCent;
+        if (wallets.updateBalance(userId, after) != 1) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
+        wallets.insertLedger(userId, "BOOKING_REFUND", amountCent, after, paymentRecordId, orderId,
+                businessKey, wallets.now());
+    }
+
     private OffsetDateTime at(LocalDateTime utc) { return utc == null ? null : utc.atOffset(ZoneOffset.UTC); }
 
     private LocalDateTime utc(String value) {

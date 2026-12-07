@@ -11,6 +11,7 @@ import com.hiking.gymsaas.common.idempotency.IdempotencyService;
 import com.hiking.gymsaas.common.page.PageQuery;
 import com.hiking.gymsaas.common.page.PageResult;
 import com.hiking.gymsaas.common.security.CurrentIdentity;
+import com.hiking.gymsaas.common.util.Hashes;
 import com.hiking.gymsaas.common.util.Ids;
 import com.hiking.gymsaas.review.mapper.ReviewTaskMapper;
 import com.hiking.gymsaas.review.model.dto.ReviewRequests;
@@ -268,6 +269,11 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         }
     }
 
+    /** §14.2/§20.8 证据快照 ID：服务端对脱敏证据 JSON 的 SHA-256。 */
+    private static String snapshotId(JsonNode evidence) {
+        return evidence == null ? null : Hashes.sha256(evidence.toString());
+    }
+
     private LocalDateTime utc(String value) {
         try {
             return OffsetDateTime.parse(value).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
@@ -288,7 +294,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                 task.getResolution(),
                 task.getResolvedBy() == null ? null : task.getResolvedBy().toString(),
                 at(task.getResolvedAt()), ReviewRules.summarizeEvidence(task.getEvidence(), 300),
-                at(task.getUpdatedAt()));
+                at(task.getUpdatedAt()), snapshotId(task.getEvidence()));
     }
 
     private java.time.OffsetDateTime at(LocalDateTime utc) {

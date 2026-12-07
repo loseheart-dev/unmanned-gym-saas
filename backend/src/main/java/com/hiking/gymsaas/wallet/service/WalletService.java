@@ -15,4 +15,7 @@ public interface WalletService {
      * 余额不足抛 WALLET_INSUFFICIENT_BALANCE，调用方事务回滚。
      */
     void debitForBooking(long userId, long orderId, long amountCent, long paymentRecordId, String businessKey);
+
+    /** 原渠道退款回钱包：追加 BOOKING_REFUND，且不得使余额为负（退款只会增加）。 */
+    void creditForRefund(long userId, long orderId, long amountCent, long paymentRecordId, String businessKey);
 }

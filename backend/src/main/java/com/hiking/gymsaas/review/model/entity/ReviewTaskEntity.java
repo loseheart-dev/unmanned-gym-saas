@@ -56,6 +56,9 @@ public class ReviewTaskEntity {
     @TableField(value = "resolved_by")
     private Long resolvedBy;
 
+    @TableField(value = "assignee_admin_id")
+    private Long assigneeAdminId;
+
     @TableField(value = "resolved_at")
     private LocalDateTime resolvedAt;
 
