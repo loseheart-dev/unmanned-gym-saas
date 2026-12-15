@@ -1,0 +1,5304 @@
+[
+  {
+    "p": "auth/login",
+    "m": "post",
+    "title": "后台登录",
+    "access": "校验 BCrypt 密码并返回本商家身份；无效凭据统一 401，账号停用返回 403，登录尝试受限流",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "username",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "format": "password",
+        "minLength": 1,
+        "maxLength": 128,
+        "d": "不记录密码。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "auth/logout",
+    "m": "post",
+    "title": "退出后台全部登录",
+    "access": "需后台 JWT",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [],
+    "body": true
+  },
+  {
+    "p": "me",
+    "m": "get",
+    "title": "读取后台登录身份",
+    "access": "需后台 JWT",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "me/password",
+    "m": "post",
+    "title": "修改本人后台密码",
+    "access": "需后台 JWT",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "oldPassword",
+        "type": "string",
+        "format": "password",
+        "minLength": 1,
+        "maxLength": 128,
+        "d": "不记录密码。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "newPassword",
+        "type": "string",
+        "format": "password",
+        "minLength": 12,
+        "maxLength": 128,
+        "d": "仅保存 BCrypt 哈希，不回显密码。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "merchant",
+    "m": "get",
+    "title": "读取本商家信息",
+    "access": "需后台 JWT",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "merchant",
+    "m": "patch",
+    "title": "修改本商家显示名称",
+    "access": "仅 ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "d": "商家显示名。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "非空操作原因，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "staff",
+    "m": "get",
+    "title": "列出本商家员工",
+    "access": "仅 ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "ACTIVE",
+          "DISABLED"
+        ],
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "staff",
+    "m": "post",
+    "title": "创建员工",
+    "access": "仅 ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "username",
+        "type": "string",
+        "minLength": 4,
+        "maxLength": 64,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "initialPassword",
+        "type": "string",
+        "format": "password",
+        "minLength": 12,
+        "maxLength": 128,
+        "d": "仅保存 BCrypt 哈希，不回显密码。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "role",
+        "type": "string",
+        "e": [
+          "ADMIN",
+          "OPERATOR"
+        ],
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "permissions",
+        "type": "array",
+        "r": true,
+        "item": "string",
+        "options": [
+          "STORE_READ",
+          "STORE_CONTROL",
+          "CUSTOMER_READ",
+          "ORDER_READ",
+          "VISIT_READ",
+          "CARD_READ",
+          "FINANCE_READ",
+          "DEVICE_READ",
+          "DEVICE_CONTROL",
+          "VIDEO_READ",
+          "LIGHT_CONTROL",
+          "REVIEW_READ",
+          "REVIEW_HANDLE",
+          "REPORT_READ",
+          "REPORT_REFRESH",
+          "AUDIT_READ"
+        ],
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "非空操作原因，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "staff/{staffId}",
+    "m": "get",
+    "title": "读取员工详情",
+    "access": "仅 ADMIN；跨商家的员工不可见，返回 404",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "staffId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "staff/{staffId}",
+    "m": "patch",
+    "title": "调整员工角色权限",
+    "access": "仅 ADMIN，且目标须属于本商家",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "staffId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "role",
+        "type": "string",
+        "e": [
+          "ADMIN",
+          "OPERATOR"
+        ],
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "permissions",
+        "type": "array",
+        "r": true,
+        "item": "string",
+        "options": [
+          "STORE_READ",
+          "STORE_CONTROL",
+          "CUSTOMER_READ",
+          "ORDER_READ",
+          "VISIT_READ",
+          "CARD_READ",
+          "FINANCE_READ",
+          "DEVICE_READ",
+          "DEVICE_CONTROL",
+          "VIDEO_READ",
+          "LIGHT_CONTROL",
+          "REVIEW_READ",
+          "REVIEW_HANDLE",
+          "REPORT_READ",
+          "REPORT_REFRESH",
+          "AUDIT_READ"
+        ],
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "非空操作原因，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "staff/{staffId}",
+    "m": "delete",
+    "title": "移除员工",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "staffId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [],
+    "body": false,
+    "pending": true
+  },
+  {
+    "p": "staff/{staffId}/status",
+    "m": "put",
+    "title": "启停员工账号",
+    "access": "仅 ADMIN，且目标须属于本商家",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "staffId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "ACTIVE",
+          "DISABLED"
+        ],
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "非空操作原因，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "staff/{staffId}/password-reset",
+    "m": "post",
+    "title": "重置员工密码",
+    "access": "仅 ADMIN，且目标须属于本商家",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "staffId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "newPassword",
+        "type": "string",
+        "format": "password",
+        "minLength": 12,
+        "maxLength": 128,
+        "d": "仅保存 BCrypt 哈希，不回显密码。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "非空操作原因，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores",
+    "m": "get",
+    "title": "后台门店列表",
+    "access": "权限：后台 JWT + STORE_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "OPEN",
+          "CLOSED",
+          "DISABLED"
+        ],
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "stores",
+    "m": "post",
+    "title": "创建门店",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "d": "门店名称",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "address",
+        "type": "string",
+        "d": "地址",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "latitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "longitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "description",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "器械文字说明",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "images",
+        "type": "array",
+        "d": "本系统上传后登记的公开图片对象键或白名单地址",
+        "r": false,
+        "item": "string",
+        "children": []
+      },
+      {
+        "name": "openTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "closeTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "is24h",
+        "type": "boolean",
+        "d": "全天营业",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "endsNextDay",
+        "type": "boolean",
+        "d": "结束在次日",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "capacity",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "默认每时段容量",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "slotPriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimePriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimeCapCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}",
+    "m": "get",
+    "title": "后台门店详情",
+    "access": "权限：后台 JWT + STORE_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "stores/{storeId}",
+    "m": "patch",
+    "title": "修改门店展示资料",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "d": "门店名称",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "address",
+        "type": "string",
+        "d": "地址",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "latitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "longitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "description",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "器械文字说明",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "images",
+        "type": "array",
+        "d": "本系统上传后登记的公开图片对象键或白名单地址",
+        "r": false,
+        "item": "string",
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "defaultEntryDeviceId",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "配置已验证的同店默认入口；null 清除，不传保持。",
+        "r": false,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/images",
+    "m": "post",
+    "title": "上传门店展示图片",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "file",
+        "type": "string",
+        "format": "binary",
+        "d": "multipart二进制JPEG/PNG/WebP；检查魔数、尺寸及解码，<=5MiB",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/rule-preview",
+    "m": "post",
+    "title": "预览营业与计费规则变更",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "d": "门店名称",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "address",
+        "type": "string",
+        "d": "地址",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "latitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "longitude",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "十进制定点坐标字符串，最多7位小数",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "description",
+        "type": [
+          "string",
+          "null"
+        ],
+        "d": "器械文字说明",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "images",
+        "type": "array",
+        "d": "本系统上传后登记的公开图片对象键或白名单地址",
+        "r": false,
+        "item": "string",
+        "children": []
+      },
+      {
+        "name": "openTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "closeTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "is24h",
+        "type": "boolean",
+        "d": "全天营业",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "endsNextDay",
+        "type": "boolean",
+        "d": "结束在次日",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "capacity",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "默认每时段容量",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "slotPriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimePriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimeCapCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/rules",
+    "m": "put",
+    "title": "应用营业与计费规则变更",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "openTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "closeTime",
+        "type": "string",
+        "d": "HH:mm:ss",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "is24h",
+        "type": "boolean",
+        "d": "全天营业",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "endsNextDay",
+        "type": "boolean",
+        "d": "结束在次日",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "capacity",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "默认每时段容量",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "slotPriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimePriceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "overtimeCapCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "previewHash",
+        "type": "string",
+        "d": "对应预览摘要；服务端锁内重算",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/status",
+    "m": "put",
+    "title": "修改门店营业状态",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "OPEN",
+          "CLOSED",
+          "DISABLED"
+        ],
+        "d": "门店状态",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/admission",
+    "m": "put",
+    "title": "暂停或恢复新准入",
+    "access": "权限：ADMIN 或 STORE_CONTROL",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "paused",
+        "type": "boolean",
+        "d": "仅暂停新入场",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/slots",
+    "m": "get",
+    "title": "后台时段列表",
+    "access": "权限：后台 JWT + STORE_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间日期；可查历史，返回该起始日期的时段",
+        "r": true,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "stores/{storeId}/slot-generation",
+    "m": "post",
+    "title": "补齐未来七天时段",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/slots/{slotId}",
+    "m": "patch",
+    "title": "调整未售时段",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "slotId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "capacity",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "容量不得低于reservedCount",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "priceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "OPEN",
+          "CLOSED"
+        ],
+        "d": "可售状态",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "customers",
+    "m": "get",
+    "title": "商家顾客列表",
+    "access": "权限：ADMIN 或 CUSTOMER_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "blocked",
+        "type": "boolean",
+        "d": "筛选黑名单",
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "keyword",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "customers/{userId}",
+    "m": "get",
+    "title": "商家顾客详情",
+    "access": "权限：ADMIN 或 CUSTOMER_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "customers/{userId}/orders",
+    "m": "get",
+    "title": "某顾客在本商家的订单",
+    "access": "权限：ADMIN 或 ORDER_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "customers/{userId}/visits",
+    "m": "get",
+    "title": "某顾客在本商家的到店记录",
+    "access": "权限：ADMIN 或 VISIT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "customers/{userId}/blacklist",
+    "m": "put",
+    "title": "设置或解除商家黑名单",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "blocked",
+        "type": "boolean",
+        "d": "本商家拉黑/解除",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "customers/{userId}/credit-events",
+    "m": "get",
+    "title": "商家顾客信用流水",
+    "access": "权限：ADMIN 或 CUSTOMER_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "credit-events/{creditEventId}/reversal",
+    "m": "post",
+    "title": "冲正误判的爽约信用事件",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "creditEventId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "已核验的本商家待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "customers/{userId}/booking-restriction-release",
+    "m": "post",
+    "title": "提前解除信用预约限制",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "userId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/capacity-schedule",
+    "m": "put",
+    "title": "替换门店小时容量模板",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "十进制路径 ID，按整数解析，范围 1..9223372036854775807。",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "hours",
+        "type": "array",
+        "d": "北京时间时段开始所在小时的覆盖项；hour 必须各不相同，未列出的小时沿用门店默认容量。 此操作全量替换模板；传 [] 清空。",
+        "r": true,
+        "item": "object",
+        "children": [
+          {
+            "name": "hour",
+            "type": "integer",
+            "min": 0,
+            "max": 23,
+            "r": true,
+            "children": []
+          },
+          {
+            "name": "capacity",
+            "type": "integer",
+            "min": 0,
+            "max": 9007199254740991,
+            "d": "不超过门店全局容量；0 表示不销售，不表示物理容量为零。",
+            "r": true,
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "去除首尾空白后须为 1–500 字，记录审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "orders",
+    "m": "get",
+    "title": "本商家订单列表",
+    "access": "权限：本商家后台 JWT；ADMIN 或 ORDER_READ",
+    "params": [
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "PENDING_PAYMENT",
+          "RESERVED",
+          "IN_USE",
+          "FINISHED",
+          "CANCEL_PENDING",
+          "CANCELLED",
+          "NO_SHOW_PENDING",
+          "NO_SHOW"
+        ],
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "orders/{orderId}",
+    "m": "get",
+    "title": "本商家订单详情",
+    "access": "权限：本商家后台 JWT；ADMIN 或 ORDER_READ",
+    "params": [
+      {
+        "name": "orderId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "orders/{orderId}/cancellation",
+    "m": "post",
+    "title": "商家处理故障取消",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "orderId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家故障复核待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "orders/{orderId}/refunds",
+    "m": "post",
+    "title": "商家退还预约费",
+    "access": "仅 ADMIN 处理已核实的已使用或已完成订单赔付，不替代未使用取消链",
+    "params": [
+      {
+        "name": "orderId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "amountCent",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "正数且不超剩余可退金额",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家复核待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "card-products",
+    "m": "get",
+    "title": "后台卡产品列表",
+    "access": "权限：ADMIN 或 CARD_READ",
+    "params": [
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "card-products",
+    "m": "post",
+    "title": "创建卡产品",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "d": "名称，1–100字符",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "cardType",
+        "type": "string",
+        "e": [
+          "COUNT_CARD",
+          "MONTH_CARD"
+        ],
+        "d": "次卡/月卡",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "totalCount",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "次卡正数，月卡必须null",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "priceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "card-products/{productId}",
+    "m": "get",
+    "title": "后台卡产品详情",
+    "access": "权限：ADMIN 或 CARD_READ",
+    "params": [
+      {
+        "name": "productId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "card-products/{productId}",
+    "m": "put",
+    "title": "修改卡产品",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "productId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "d": "名称，1–100字符",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "cardType",
+        "type": "string",
+        "e": [
+          "COUNT_CARD",
+          "MONTH_CARD"
+        ],
+        "d": "次卡/月卡",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "totalCount",
+        "type": [
+          "integer",
+          "null"
+        ],
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "次卡正数，月卡必须null",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "priceCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "card-products/{productId}/status",
+    "m": "put",
+    "title": "卡产品上下架",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "productId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "ON_SALE",
+          "OFF_SALE"
+        ],
+        "d": "售卖状态",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "member-cards",
+    "m": "get",
+    "title": "后台持有卡列表",
+    "access": "权限：ADMIN 或 CARD_READ",
+    "params": [
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "userId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "PENDING_PAYMENT",
+          "ACTIVE",
+          "FROZEN",
+          "REFUND_PENDING",
+          "REFUNDED",
+          "CANCELLED"
+        ],
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "member-cards/{cardId}",
+    "m": "get",
+    "title": "后台持有卡详情",
+    "access": "权限：ADMIN 或 CARD_READ",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "member-cards/{cardId}/ledger",
+    "m": "get",
+    "title": "后台卡权益流水",
+    "access": "权限：ADMIN 或 CARD_READ",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "member-cards/{cardId}/freeze",
+    "m": "post",
+    "title": "冻结持有卡的新预约权益",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "member-cards/{cardId}/unfreeze",
+    "m": "post",
+    "title": "解除持有卡人工冻结",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "member-cards/{cardId}/refund-decision",
+    "m": "post",
+    "title": "处理退卡复核",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "CARD_REFUND待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "decision",
+        "type": "string",
+        "e": [
+          "APPROVE",
+          "REJECT"
+        ],
+        "d": "同意或拒绝",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "refundAmountCent",
+        "type": "integer",
+        "min": 0,
+        "max": 9007199254740991,
+        "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "member-cards/{cardId}/count-compensation",
+    "m": "post",
+    "title": "补偿次卡次数",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "cardId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "countDelta",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "正数补偿，不能超过原totalCount余额上限",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "核实商家原因的待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "visits",
+    "m": "get",
+    "title": "查询商家到店列表",
+    "access": "权限：本商家后台 JWT；ADMIN 或 VISIT_READ",
+    "params": [
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "IN_STORE",
+          "LEFT"
+        ],
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "visits/{visitId}",
+    "m": "get",
+    "title": "查询后台到店详情",
+    "access": "权限：ADMIN 或 VISIT_READ",
+    "params": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "visits/{visitId}/settlement",
+    "m": "get",
+    "title": "查询商家账单详情",
+    "access": "权限：本商家后台 JWT；ADMIN 或 ORDER_READ",
+    "params": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "payments",
+    "m": "get",
+    "title": "查询后台收退款流水",
+    "access": "权限：ADMIN 或 FINANCE_READ",
+    "params": [
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "userId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "kind",
+        "type": "string",
+        "e": [
+          "RECEIPT",
+          "REFUND"
+        ],
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "from",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "to",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "payments/{paymentId}",
+    "m": "get",
+    "title": "查询后台收退款详情",
+    "access": "权限：ADMIN 或 FINANCE_READ",
+    "params": [
+      {
+        "name": "paymentId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "visits/{visitId}/settlement/revisions",
+    "m": "get",
+    "title": "查询后台账单修订历史",
+    "access": "权限：ADMIN 或 FINANCE_READ",
+    "params": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "visits/{visitId}/settlement/adjustments",
+    "m": "post",
+    "title": "人工调整超时账单",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedVersion",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "读到的当前版本",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reviewTaskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "已核实的本商家复核待办",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "adjustmentCent",
+        "type": "integer",
+        "min": -9007199254740991,
+        "max": 9007199254740991,
+        "d": "新版本累计调整额，不是直接提交最终应收",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "visits/{visitId}/settlement/refunds",
+    "m": "post",
+    "title": "退还多付超时款",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedVersion",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "当前账单版本",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "originalPaymentId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本次到店原成功收款",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "amountCent",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "正数，最多该版本refundDueCent且不超过原款可退",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "settlements",
+    "m": "get",
+    "title": "查询商家已结算账单",
+    "access": "权限：ADMIN 或 FINANCE_READ",
+    "params": [
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "fromAt",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "toAt",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "settlement-revisions",
+    "m": "get",
+    "title": "查询商家账单修订",
+    "access": "权限：ADMIN 或 FINANCE_READ",
+    "params": [
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "visitNo",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "fromAt",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "toAt",
+        "type": "string",
+        "format": "date-time",
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "review-tasks/{taskId}/settlement-decision",
+    "m": "post",
+    "title": "按证据快照复核结算",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "taskId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedUpdatedAt",
+        "type": "string",
+        "format": "date-time",
+        "d": "最新 §14.2 返回的任务版本戳",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "expectedSettlementVersion",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "读取到的当前账单版本",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "snapshotId",
+        "type": "string",
+        "d": "最新 §14.2 展示且可选的证据快照 ID",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "去空白后 1 至 500 字符；选择顾客申报快照须填写核实原因，写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "review-tasks",
+    "m": "get",
+    "title": "本商家异常待办列表",
+    "access": "权限：本商家后台 JWT；ADMIN 或 REVIEW_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "OPEN",
+          "PROCESSING",
+          "RESOLVED"
+        ],
+        "d": "业务状态，枚举见本行",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "review-tasks/{taskId}",
+    "m": "get",
+    "title": "待办详情",
+    "access": "权限：ADMIN 或 REVIEW_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "review-tasks/{taskId}/processing",
+    "m": "post",
+    "title": "开始复核处理",
+    "access": "权限：ADMIN 或 REVIEW_HANDLE",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedUpdatedAt",
+        "type": "string",
+        "format": "date-time",
+        "d": "读取时的updatedAt",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "review-tasks/{taskId}/departure-confirmation",
+    "m": "post",
+    "title": "复核确认或修正离场时间",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "visitId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "同待办的本商家到店",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "confirmedExitAt",
+        "type": "string",
+        "format": "date-time",
+        "d": "核验的真实离场时刻，不得未来且>=entryAt",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "expectedSettlementVersion",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "当前版本；已存在NOT_READY结算也有版本",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "sourceEventId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "可靠设备证据时填写；纯人工说明可不填",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "review-tasks/{taskId}/entry-confirmation",
+    "m": "post",
+    "title": "复核补记可靠的历史入场",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "orderId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "同待办的本商家原订单",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "confirmedEntryAt",
+        "type": "string",
+        "format": "date-time",
+        "d": "核实的过去时刻，必须落在原合法窗口",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "sourceEventId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "入口证据；纯人工核验可省略但理由须说明录像依据",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "confirmedExitAt",
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "d": "已结束历史使用须同时给出；晚于入场，不得未来",
+        "r": false,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "review-tasks/{taskId}/event-association",
+    "m": "post",
+    "title": "为未匹配设备事件保存人工关联",
+    "access": "权限：ADMIN 或 REVIEW_HANDLE",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "eventId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家待核验事件",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "userId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家顾客",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "orderId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "同人同店原订单",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "review-tasks/{taskId}/resolution",
+    "m": "post",
+    "title": "记录异常处置结论并关闭待办",
+    "access": "权限：ADMIN 或 REVIEW_HANDLE",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedUpdatedAt",
+        "type": "string",
+        "format": "date-time",
+        "d": "读取的任务更新时间",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "resolution",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "处理结论，1–500字符",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "dashboard",
+    "m": "get",
+    "title": "运营首页概览",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家门店；不传全部",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/daily",
+    "m": "get",
+    "title": "查询自然日日报",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间日期，必填，不晚于今天",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "不传为本商家；购卡无门店归属",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/daily/refresh",
+    "m": "post",
+    "title": "手动刷新指定日报",
+    "access": "权限：ADMIN 或 REPORT_REFRESH",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间自然日，不晚于今天",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "可选本商家门店",
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "操作原因，非空；写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "reports/trends",
+    "m": "get",
+    "title": "日期区间营收与客流趋势",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "startDate",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间起始日期，含",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "endDate",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间结束日期，含；最多31天",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "不传为本商家",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/traffic",
+    "m": "get",
+    "title": "分时客流统计",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间日期",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "本商家门店，必填",
+        "r": true,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/device-health",
+    "m": "get",
+    "title": "设备健康与异常日报",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间日期",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "d": "门店",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "audit-events",
+    "m": "get",
+    "title": "操作审计列表",
+    "access": "权限：ADMIN 或 AUDIT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "targetType",
+        "type": "string",
+        "d": "ORDER/VISIT/CARD/STORE/DEVICE/CUSTOMER等",
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "targetId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "与targetType同时传",
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "from",
+        "type": "string",
+        "format": "date-time",
+        "d": "发生时间起点",
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "to",
+        "type": "string",
+        "format": "date-time",
+        "d": "发生时间终点",
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "audit-events/{auditId}",
+    "m": "get",
+    "title": "操作审计详情",
+    "access": "权限：ADMIN 或 AUDIT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "auditId",
+        "type": "string",
+        "maxLength": 19,
+        "d": "资源归属须校验",
+        "r": true,
+        "children": [],
+        "in": "path"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/occupancy",
+    "m": "get",
+    "title": "逐店逐小时在场",
+    "access": "权限：ADMIN 或 REPORT_READ",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "date",
+        "type": "string",
+        "format": "date",
+        "d": "北京时间自然日，不晚于今天。",
+        "r": true,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "storeId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "startHour",
+        "type": "integer",
+        "min": 0,
+        "max": 23,
+        "d": "必须小于 endHourExclusive。",
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "endHourExclusive",
+        "type": "integer",
+        "min": 1,
+        "max": 24,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "review-tasks/{taskId}/handoff",
+    "m": "post",
+    "title": "转交复核待办",
+    "access": "权限：ADMIN，或拥有 REVIEW_HANDLE 的当前处理人",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "taskId",
+        "type": "string",
+        "maxLength": 19,
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "expectedUpdatedAt",
+        "type": "string",
+        "format": "date-time",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "target",
+        "type": "string",
+        "e": [
+          "MANUAL_QUEUE",
+          "STAFF"
+        ],
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "staffId",
+        "type": "integer",
+        "min": 1,
+        "max": 9007199254740991,
+        "r": false,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "去除首尾空白后校验，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true,
+    "pending": true
+  },
+  {
+    "p": "merchant/credit",
+    "m": "get",
+    "title": "查询商家信用概况",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [],
+    "body": false,
+    "pending": true
+  },
+  {
+    "p": "merchant/credit-events",
+    "m": "get",
+    "title": "查询商家信用流水",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "page",
+        "type": "integer",
+        "min": 1,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "pageSize",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "r": false,
+        "children": [],
+        "in": "query"
+      },
+      {
+        "name": "type",
+        "type": "string",
+        "e": [
+          "MERCHANT_CANCELLATION",
+          "REVERSAL"
+        ],
+        "r": false,
+        "children": [],
+        "in": "query"
+      }
+    ],
+    "fields": [],
+    "body": false,
+    "pending": true
+  },
+  {
+    "p": "merchant/status",
+    "m": "put",
+    "title": "停用商家",
+    "access": "权限：ADMIN",
+    "params": [
+      {
+        "name": "X-Request-Id",
+        "type": "string",
+        "minLength": 1,
+        "r": false,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      },
+      {
+        "name": "If-Match",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "status",
+        "type": "string",
+        "e": [
+          "DISABLED"
+        ],
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "confirmation",
+        "type": "string",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "d": "去除首尾空白后校验，写入审计。",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "orders/{orderId}/manual-cancellation",
+    "m": "post",
+    "title": "后台人工取消预约",
+    "access": "普通营运取消，区别于 §6.9 故障取消与 §6.5 本人取消",
+    "params": [
+      {
+        "name": "orderId",
+        "type": "string",
+        "r": true,
+        "children": [],
+        "in": "path"
+      },
+      {
+        "name": "Idempotency-Key",
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 128,
+        "r": true,
+        "children": [],
+        "in": "header"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "d": "去首尾空白后校验，写入审计",
+        "r": true,
+        "children": []
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices",
+    "m": "get",
+    "title": "设备列表",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "page",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "页码，默认1；页码，默认1；最小 1；最大 9007199254740991；默认 1"
+      },
+      {
+        "name": "pageSize",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "默认20，最大100；默认20，最大100；最小 1；最大 100；默认 20"
+      },
+      {
+        "name": "storeId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "本商家门店；本商家门店；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "deviceType",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "ACCESS/LOCK/CAMERA/LIGHT；ACCESS/LOCK/CAMERA/LIGHT"
+      },
+      {
+        "name": "onlineStatus",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "ONLINE/OFFLINE/UNKNOWN；ONLINE/OFFLINE/UNKNOWN"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "devices/{deviceId}",
+    "m": "get",
+    "title": "设备详情",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "devices",
+    "m": "post",
+    "title": "登记已核实归属的设备",
+    "access": "ADMIN",
+    "params": [
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "storeId",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "所属门店；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "name",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "设备名称，<=100字符；最短 1；最长 100"
+      },
+      {
+        "name": "deviceType",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "设备类型；枚举：ACCESS, LOCK, CAMERA, LIGHT",
+        "e": [
+          "ACCESS",
+          "LOCK",
+          "CAMERA",
+          "LIGHT"
+        ]
+      },
+      {
+        "name": "direction",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "方向；枚举：ENTRY, EXIT, INDOOR, ENVIRONMENT",
+        "e": [
+          "ENTRY",
+          "EXIT",
+          "INDOOR",
+          "ENVIRONMENT"
+        ]
+      },
+      {
+        "name": "provider",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "来源；枚举：MOCK, EZVIZ",
+        "e": [
+          "MOCK",
+          "EZVIZ"
+        ]
+      },
+      {
+        "name": "providerAccountRef",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "后端已登记账号引用，不是密钥；最长 64"
+      },
+      {
+        "name": "providerDeviceId",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "平台设备标识，按账号唯一；最长 128"
+      },
+      {
+        "name": "model",
+        "in": "body",
+        "type": "string / null",
+        "r": false,
+        "d": "准确型号"
+      },
+      {
+        "name": "channelNo",
+        "in": "body",
+        "type": "integer / null",
+        "r": false,
+        "d": "视频通道；非视频null，按实测；最小 1；最大 9007199254740991"
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}",
+    "m": "patch",
+    "title": "修改设备展示配置",
+    "access": "ADMIN",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      },
+      {
+        "name": "If-Match",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "缺失428，资源配置变化412；锁内再次比对；读取资源时返回的 ETag"
+      }
+    ],
+    "fields": [
+      {
+        "name": "name",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "名称；最短 1；最长 100"
+      },
+      {
+        "name": "model",
+        "in": "body",
+        "type": "string / null",
+        "r": true,
+        "d": "型号备注，不能借此宣称能力"
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/status",
+    "m": "put",
+    "title": "启停设备登记",
+    "access": "ADMIN",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      },
+      {
+        "name": "If-Match",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "缺失428，资源配置变化412；锁内再次比对；读取资源时返回的 ETag"
+      }
+    ],
+    "fields": [
+      {
+        "name": "status",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "登记状态；枚举：ACTIVE, DISABLED",
+        "e": [
+          "ACTIVE",
+          "DISABLED"
+        ]
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/status-refresh",
+    "m": "post",
+    "title": "主动刷新设备观察状态",
+    "access": "ADMIN 或 DEVICE_CONTROL",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/scan-code-rotation",
+    "m": "post",
+    "title": "重置入口定位码",
+    "access": "ADMIN",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/open-requests",
+    "m": "post",
+    "title": "商家为有效订单申请开门",
+    "access": "ADMIN 或 DEVICE_CONTROL",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "orderId",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "本商家该门店当前有效预约；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "device-operations",
+    "m": "get",
+    "title": "设备命令列表",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "page",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "页码，默认1；页码，默认1；最小 1；最大 9007199254740991；默认 1"
+      },
+      {
+        "name": "pageSize",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "默认20，最大100；默认20，最大100；最小 1；最大 100；默认 20"
+      },
+      {
+        "name": "storeId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "门店；门店；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "deviceId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "设备；设备；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "status",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "PENDING/RUNNING/SUCCEEDED/FAILED/UNKNOWN/SUPERSEDED；PENDING/RUNNING/SUCCEEDED/FAILED/UNKNOWN/SUPERSEDED"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "device-operations/{operationId}",
+    "m": "get",
+    "title": "设备命令详情",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "operationId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "device-operations/{operationId}/reconciliation",
+    "m": "post",
+    "title": "核对未知或失败命令的实际结果",
+    "access": "ADMIN 或 DEVICE_CONTROL",
+    "params": [
+      {
+        "name": "operationId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "device-operations/{operationId}/retry",
+    "m": "post",
+    "title": "安全重试确定未执行的命令",
+    "access": "ADMIN 或 DEVICE_CONTROL",
+    "params": [
+      {
+        "name": "operationId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "device-events",
+    "m": "get",
+    "title": "设备事件列表",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "page",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "页码，默认1；页码，默认1；最小 1；最大 9007199254740991；默认 1"
+      },
+      {
+        "name": "pageSize",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "默认20，最大100；默认20，最大100；最小 1；最大 100；默认 20"
+      },
+      {
+        "name": "storeId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "门店；门店；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "deviceId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "设备；设备；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "processingStatus",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "PENDING/PROCESSING/PROCESSED/UNMATCHED/FAILED；PENDING/PROCESSING/PROCESSED/UNMATCHED/FAILED"
+      },
+      {
+        "name": "from",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "发生时间起点；发生时间起点；格式 date-time"
+      },
+      {
+        "name": "to",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "发生时间终点；发生时间终点；格式 date-time"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "device-events/{eventId}",
+    "m": "get",
+    "title": "设备事件详情",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "eventId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "devices/{deviceId}/persons",
+    "m": "get",
+    "title": "查询稳定设备人员映射",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "page",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "页码，默认1；页码，默认1；最小 1；最大 9007199254740991；默认 1"
+      },
+      {
+        "name": "pageSize",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "默认20，最大100；默认20，最大100；最小 1；最大 100；默认 20"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "access-credentials",
+    "m": "get",
+    "title": "后台通行凭证列表",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "page",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "页码，默认1；页码，默认1；最小 1；最大 9007199254740991；默认 1"
+      },
+      {
+        "name": "pageSize",
+        "in": "query",
+        "type": "integer",
+        "r": false,
+        "d": "默认20，最大100；默认20，最大100；最小 1；最大 100；默认 20"
+      },
+      {
+        "name": "deviceId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "设备；设备；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "userId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "本商家顾客；本商家顾客；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "observedStatus",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "当前观察状态；当前观察状态"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "access-credentials/{credentialId}",
+    "m": "get",
+    "title": "后台通行凭证详情",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "credentialId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "access-credentials/{credentialId}/reconciliation",
+    "m": "post",
+    "title": "重算并同步当前凭证目标",
+    "access": "ADMIN 或 DEVICE_CONTROL",
+    "params": [
+      {
+        "name": "credentialId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/recording-segments",
+    "m": "get",
+    "title": "查询摄像机录像覆盖",
+    "access": "ADMIN 或 VIDEO_READ",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "startAt",
+        "in": "query",
+        "type": "string",
+        "r": true,
+        "d": "查询起点，含；查询起点，含；格式 date-time"
+      },
+      {
+        "name": "endAt",
+        "in": "query",
+        "type": "string",
+        "r": true,
+        "d": "查询终点，不含，单次<=24小时；查询终点，不含，单次<=24小时；格式 date-time"
+      },
+      {
+        "name": "visitId",
+        "in": "query",
+        "type": "string",
+        "r": false,
+        "d": "按消费记录定位录像时必传；按消费记录定位录像时必传；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "devices/{deviceId}/video/live-authorization",
+    "m": "post",
+    "title": "申请短期实时预览授权",
+    "access": "ADMIN 或 VIDEO_READ",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "devices/{deviceId}/video/playback-authorization",
+    "m": "post",
+    "title": "申请指定消费时段回放授权",
+    "access": "ADMIN 或 VIDEO_READ",
+    "params": [
+      {
+        "name": "deviceId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [
+      {
+        "name": "visitId",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "本商家同店实际到店；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "startAt",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "回放起点；格式 date-time"
+      },
+      {
+        "name": "endAt",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "回放终点；格式 date-time"
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/occupancy",
+    "m": "get",
+    "title": "门店当前在场及准入观察",
+    "access": "ADMIN 或 VISIT_READ",
+    "params": [
+      {
+        "name": "storeId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "stores/{storeId}/lighting",
+    "m": "get",
+    "title": "读取灯控模式及观察状态",
+    "access": "ADMIN 或 DEVICE_READ",
+    "params": [
+      {
+        "name": "storeId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      }
+    ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "stores/{storeId}/lighting/mode",
+    "m": "put",
+    "title": "切换自动或人工灯控模式",
+    "access": "ADMIN 或 LIGHT_CONTROL",
+    "params": [
+      {
+        "name": "storeId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      },
+      {
+        "name": "If-Match",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "缺失428，资源配置变化412；锁内再次比对；读取资源时返回的 ETag"
+      }
+    ],
+    "fields": [
+      {
+        "name": "mode",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "模式；枚举：AUTO, MANUAL",
+        "e": [
+          "AUTO",
+          "MANUAL"
+        ]
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "stores/{storeId}/lighting/commands",
+    "m": "post",
+    "title": "人工开关演示灯具",
+    "access": "ADMIN 或 LIGHT_CONTROL",
+    "params": [
+      {
+        "name": "storeId",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；正整数 ID 字符串，范围 1..9223372036854775807；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "type": "string",
+        "r": true,
+        "d": "同一次动作的网络重试复用；不同动作换键；8–64位字母数字、下划线或短横线；最短 8；最长 64"
+      }
+    ],
+    "fields": [
+      {
+        "name": "deviceId",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "该店已验证可控LIGHT设备；最长 19；格式表达式 ^[1-9][0-9]{0,18}$"
+      },
+      {
+        "name": "action",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "开关；枚举：LIGHT_ON, LIGHT_OFF",
+        "e": [
+          "LIGHT_ON",
+          "LIGHT_OFF"
+        ]
+      },
+      {
+        "name": "reason",
+        "in": "body",
+        "type": "string",
+        "r": true,
+        "d": "操作原因，非空；写入审计；最短 1；最长 500"
+      }
+    ],
+    "body": true
+  },
+  {
+    "p": "integrations/ezviz/{accountRef}/status",
+    "m": "get",
+    "title": "查看企业账号接入就绪状态",
+    "access": "ADMIN",
+    "params": [
+      {
+        "name": "accountRef",
+        "in": "path",
+        "type": "string",
+        "r": true,
+        "d": "资源归属须校验；业务数据字段"
+      }
+    ],
+    "fields": [],
+    "body": false
+  }
+]
