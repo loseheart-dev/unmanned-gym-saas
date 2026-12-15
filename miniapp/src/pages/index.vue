@@ -1,4 +1,5 @@
 <script setup>
+import { collect } from '../history.mjs'
 import { ref, computed } from 'vue'
 import { onShow,onHide,onUnload,onPullDownRefresh } from '@dcloudio/uni-app'
 import { request as api,token,save,demo } from '../api'
@@ -33,13 +34,40 @@ async function run(fn){
     uni.pageScrollTo({scrollTop:0,duration:0})
   } finally {busy.value=false}
 }
-async function all(path){
-  const items=[]
-  for(let p=1;;p++){
-    const r=await api(path+'?page='+p+'&pageSize=50')
-    items.push(...r.items)
-    if(!r.items.length || items.length>=r.total || !r.total) return items
-  }
+const all=path=>collect(api,path)
+let chosenProduct=null
+function detail(p,id='',m=''){
+  if(busy.value) return
+  uni.navigateTo({url:'/pages/details?p='+p+'&id='+encodeURIComponent(id)+'&merchant='+encodeURIComponent(m),
+    events:{choose:x=>{chosenProduct=x}}})
+}
+const phoneEnabled=import.meta.env.VITE_PHONE_BINDING==='true'
+function linkPhone(code){
+  if(!code){notice('未获得手机号授权');return}
+  run(async()=>{
+    profile.value=await api('/me/phone-binding',{phoneCode:code})
+    notice('已绑定')
+  })
+}
+const passwordCredential=computed(()=>access.value.credentials?.find(c=>
+  c.credentialType==='TEMP_PASSWORD'&&c.observedStatus==='ACTIVE'&&c.generation===c.observedGeneration&&
+  (demo||c.windows?.some(win=>Date.parse(win.validFrom)<=now.value&&Date.parse(win.validTo)>now.value))))
+const password=ref('')
+let clearTimer
+function conceal(){
+  clearTimeout(clearTimer)
+  password.value=''
+}
+function reveal(){
+  run(async()=>{
+    const c=passwordCredential.value
+    if(!c||!await ask('查看临时密码','请确认周围安全，密码将在 15 秒内自动隐藏。')) return
+    const result=await api('/access-credentials/'+c.id+'/secret',{})
+    const ttl=Math.min(15000,Date.parse(result.validTo)-Date.now())
+    if(page.value!=='door'||!visible||!(ttl>0)||!result.password) return
+    password.value=result.password
+    clearTimer=setTimeout(conceal,ttl)
+  })
 }
 function changeDate(e){run(()=>loadSlots(e.detail.value))}
 async function loadSlots(d){
@@ -55,6 +83,7 @@ async function catalog(id){
   if(id) products.value=await all('/merchants/'+id+'/card-products')
 }
 async function show(p){
+  conceal()
   page.value=p
   uni.pageScrollTo({scrollTop:0,duration:0})
   if(['today','venues','cards'].includes(p)) stores.value=await all('/stores')
@@ -62,7 +91,13 @@ async function show(p){
     ;[orders.value,visits.value]=await Promise.all([all('/orders'),all('/visits')])
     store.value=stores.value.find(s=>s.id===next.value?.storeId)||stores.value[0]||{}
     slots.value=[]
-    if(store.value.id) await loadSlots(dateKey())
+    if(store.value.id){
+      await loadSlots(dateKey())
+      if(!current.value){
+        const r=await api('/visits/current?storeId='+store.value.id)
+        if(r.visit) visits.value.unshift(r.visit)
+      }
+    }
   }
   if(p==='venue'){
     details.value={}
@@ -114,13 +149,16 @@ function go(p,item){
   })
 }
 let timer
-function stop(){clearInterval(timer)}
+let visible=false
+function stop(){visible=false;conceal();clearInterval(timer)}
 onHide(stop)
 onUnload(stop)
 onShow(()=>{
   stop()
+  visible=true
   now.value=Date.now()
   timer=setInterval(()=>now.value=Date.now(),1000)
+  if(chosenProduct){const product=chosenProduct;chosenProduct=null;purchase(product);return}
   if(tabs[page.value]||page.value==='session') run(()=>show(page.value))
 })
 onPullDownRefresh(()=>run(()=>show(page.value)).finally(()=>uni.stopPullDownRefresh()))
@@ -380,6 +418,11 @@ function cardAction(action){
       <button class="line" @tap="go('today')">返回今天</button>
     </template>
     <template v-else>
+      <view v-if="passwordCredential" class="block">
+        <view v-if="password" class="title" @tap="conceal">{{password}}</view>
+        <button v-else class="line" @tap="reveal">{{demo?'查看模拟密码':'查看临时密码'}}</button>
+        <view class="muted" v-if="password">点击隐藏 · 最长显示 15 秒</view>
+      </view>
       <view class="ring" :class="{green:op.canConfirmEntry}">{{op.canConfirmEntry?'已响应':'到场'}}</view>
       <view class="sub">{{op.message||label(op.status)||access.unavailableReason||'请到达场馆后扫描入口二维码'}}</view>
       <button v-if="op.canConfirmEntry" @tap="enter">我已入场，开始计时</button>
@@ -398,6 +441,7 @@ function cardAction(action){
     <view class="row" v-if="bill.refundCent">应退 <text>{{money(bill.refundCent)}}</text></view>
     <view class="row">{{page==='session'?'预估待补缴':'待补缴'}} <text>{{money(bill.remainingCent)}}</text></view>
     <view class="sub">{{label(bill.status)}} {{bill.reviewRequired?'· 待复核':''}}</view>
+    <view v-if="page==='bill'" class="row" @tap="detail('versions',visit.id)">结算修订记录 <text>›</text></view>
     <button v-if="page==='session'" @tap="finish">结束锻炼并结算</button>
     <button v-else-if="bill.remainingCent>0&&!bill.isEstimate&&!bill.reviewRequired&&bill.status==='PAYMENT_DUE'" @tap="settle">模拟补缴</button>
     <button v-else @tap="go('today')">回到今天</button>
@@ -436,7 +480,7 @@ function cardAction(action){
     <view class="flex">
       <text v-for="m in merchants" :key="m.merchantId" :class="merchant===m.merchantId?'signal':'sub'" @tap="run(()=>catalog(m.merchantId))">{{m.merchantName}}</text>
     </view>
-    <view class="row" v-for="x in products" :key="x.id" @tap="purchase(x)">
+    <view class="row" v-for="x in products" :key="x.id" @tap="detail('product',x.id,merchant)">
       <view>{{x.name}}<view class="muted">有效期 {{x.validDays}} 天</view></view>{{money(x.priceCent)}} ＋
     </view>
     <view class="empty" v-if="!products.length">暂无在售卡</view>
@@ -453,8 +497,9 @@ function cardAction(action){
     <button class="line" v-if="['ACTIVE','FROZEN'].includes(card.status)" @tap="cardAction('refund-request')">查询资格并申请退卡</button>
   </template>
   <template v-if="page==='ledger'">
-    <view class="row" v-for="r in rows" :key="r.id">
+    <view class="row" v-for="r in rows" :key="r.id" @tap="source==='/payments'&&detail('payment',r.id)">
       <view>{{r.reason||({RECEIPT:'支付',REFUND:'退款',BOOKING_DEBIT:'预约扣款',BOOKING_REFUND:'预约退款'})[r.kind]||r.kind||'权益变动'}}<view class="muted">{{stamp(r.createdAt||r.completedAt)}} {{label(r.status)}}</view></view>
+      <text v-if="source==='/payments'">详情 ›</text>
       {{r.countDelta!=null?r.countDelta+' 次':money(r.deltaCent??r.amountCent)}}
     </view>
     <view class="empty" v-if="!rows.length">暂无流水</view>
@@ -467,16 +512,21 @@ function cardAction(action){
     <template v-if="page==='me'">
       <view class="row" @tap="go('orders')">我的预约 <text>›</text></view>
       <view class="row" @tap="go('bills')">全部账单 <text>›</text></view>
+      <view class="row" @tap="detail('history')">月度账单 <text>›</text></view>
+      <view class="row" @tap="detail('relations')">商家与信用 <text>›</text></view>
+      <view class="row" @tap="detail('faces')">人脸通行 <text>›</text></view>
       <view class="row" @tap="go('profile')">资料与隐私 <text>›</text></view>
     </template>
     <template v-else>
       <view class="sub">昵称</view>
       <input v-model="nickname" maxlength="64" placeholder="输入昵称"/>
       <button @tap="rename">保存昵称</button>
-      <template v-if="!demo">
+      <template v-if="demo||phoneEnabled||profile.phoneVerified">
         <button class="line" v-if="profile.phoneVerified" @tap="bind()">解绑手机号</button>
-        <view class="muted" v-else>当前服务暂未开放真实手机号绑定</view>
+        <button class="line" v-else-if="demo" @tap="linkPhone('demo')">模拟绑定手机号</button>
+        <button class="line" v-else open-type="getPhoneNumber" @getphonenumber="linkPhone($event.detail.code)">授权绑定手机号</button>
       </template>
+      <view class="muted" v-else>当前服务暂未开放真实手机号绑定</view>
     </template>
     <button class="line" @tap="logout">退出登录</button>
   </template>

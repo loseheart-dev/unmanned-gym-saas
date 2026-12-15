@@ -10,6 +10,17 @@
         "backgroundTextStyle": "light",
         "backgroundColor": "#0a0a0b"
       }
+    },
+    {
+      "path": "pages/details",
+      "style": {
+        "navigationBarTitleText": "MONO",
+        "navigationBarBackgroundColor": "#0a0a0b",
+        "navigationBarTextStyle": "white",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "light",
+        "backgroundColor": "#0a0a0b"
+      }
     }
   ]
 }

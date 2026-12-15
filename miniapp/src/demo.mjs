@@ -1,19 +1,21 @@
+import { demoHistory } from './history.mjs'
 import { dateKey } from './time.mjs'
 const stores = ['大学城店','江南店'].map((name,i)=>({
   id:String(i+1),name,address:['大学城 · 学府路 18 号','江南 · 滨江路 27 号'][i],
   merchantId:'1',merchantName:'MONO',slotPriceCent:1500+i*300,estimatedOccupancy:6-i
 }))
-const product = {id:'1',name:'十次训练卡',merchantId:'1',priceCent:12000,cardType:'COUNT_CARD',validDays:180,totalCount:10}
+const product = {status:'ON_SALE',id:'1',name:'十次训练卡',merchantId:'1',priceCent:12000,cardType:'COUNT_CARD',validDays:180,totalCount:10}
 const storeKey='mono-fixture-v1'
 const fail = msg => { throw new Error(msg) }
 const iso = t=>new Date(t).toISOString()
 const list=items=>({items,total:items.length})
 export function simulate(path,body={},method='GET') {
   const db=uni.getStorageSync(storeKey)||{
-    me:{nickname:'体验会员',phoneVerified:true},orders:[],visits:[],cards:[],balanceCent:6000,
+    createdAt:iso(Date.now()),me:{nickname:'体验会员',phoneVerified:true},orders:[],visits:[],cards:[],balanceCent:6000,
     ledger:[],payments:[],changes:[]
   }
   const now=Date.now(), id=String(now)+'_'+Math.random().toString(36).slice(2,8), time=iso(now)
+  db.faces ||= []
   const [route,query]=path.split('?')
   const [,area,num,act]=route.split('/')
   const store=stores.find(s=>s.id===num)
@@ -25,7 +27,7 @@ export function simulate(path,body={},method='GET') {
     return result
   }
   function record(amountCent,channel='MOCK',refund=false) {
-    db.payments.unshift({id,amountCent,channel,kind:refund?'REFUND':'RECEIPT',completedAt:time,status:'SUCCEEDED'})
+    db.payments.unshift({id,paymentNo:'P'+id,orderId:area==='orders'?num:null,memberCardId:area==='member-cards'?num:null,amountCent,channel,kind:refund?'REFUND':'RECEIPT',completedAt:time,status:'SUCCEEDED'})
     if(channel==='WALLET'){
       const deltaCent=refund?amountCent:-amountCent
       db.balanceCent+=deltaCent
@@ -33,10 +35,42 @@ export function simulate(path,body={},method='GET') {
     }
   }
   if(area==='auth') return {accessToken:'demo',customer:db.me}
+  const param=k=>(query||'').split('&').find(s=>s.startsWith(k+'='))?.split('=')[1]
+  const relation={merchantId:'1',merchantName:'MONO',creditScore:100,outstandingCent:0,blocked:false}
+  if(area==='merchant-relations') return list([relation])
+  if(area==='me'&&num==='billing-history') return list(demoHistory(db,param('month')))
+  if(area==='me'&&num==='phone-binding'){
+    db.me.phoneVerified=method==='POST'
+    db.me.phoneMasked=db.me.phoneVerified?'138****0000':null
+    return commit(db.me)
+  }
+  if(area==='merchants'&&act==='relationship') return relation
+  if(area==='merchants'&&act==='credit-events') return list([
+    {id:'1',scoreDelta:100,reason:'初始信用分',occurredAt:db.createdAt||time}
+  ])
+  if(area==='merchants'&&act==='face-consent') return {merchantId:num,available:true,consentVersion:'demo-v1',purpose:'仅用于自愿选择的人脸通行',retentionDays:30,alternative:'SCAN'}
+  if(area==='face-profiles'){
+    if(method==='POST'){
+      if(!body.consentAccepted||body.consentVersion!=='demo-v1') fail('未同意当前授权条款')
+      if(db.faces.some(x=>x.status==='ACTIVE'&&x.merchantId===body.merchantId)) fail('已有生效授权')
+      const profile={id,merchantId:body.merchantId,consentAt:time,consentVersion:body.consentVersion,status:'ACTIVE',expiresAt:iso(now+30*86400000)}
+      db.faces.unshift(profile)
+      return commit(profile)
+    }
+    if(!num) return list(db.faces.filter(x=>!param('merchantId')||x.merchantId===param('merchantId')))
+    const profile=db.faces.find(x=>x.id===num)
+    if(!profile) fail('授权不存在')
+    if(method==='DELETE'){
+      profile.status='DELETED'
+      profile.deletedAt=time
+      return commit(profile)
+    }
+    return profile
+  }
   if(area==='me') return commit(Object.assign(db.me,body))
   if(area==='wallet') return num?list(db.changes):{balanceCent:db.balanceCent}
-  if(area==='payments') return list(db.payments)
-  if(area==='merchants') return list([product])
+  if(area==='payments') return num?db.payments.find(p=>p.id===num):list(db.payments)
+  if(area==='merchants') return route.split('/')[4]?product:list([product])
   if(area==='stores'){
     if(!num) return list(stores)
     if(!act) return {store,description:'全天开放 · 自助入场 · 独立更衣区'}
@@ -82,7 +116,10 @@ export function simulate(path,body={},method='GET') {
       return commit(o)
     }
     if(!act) return order
-    if(act==='access') return {authorizedEndAt:order.endAt}
+    if(act==='access') return {authorizedEndAt:order.endAt,credentials:order.status==='RESERVED'?[{
+      id:order.id,credentialType:'TEMP_PASSWORD',observedStatus:'ACTIVE',generation:1,observedGeneration:1,
+      windows:[{validFrom:order.startAt,validTo:order.endAt}]
+    }]:[]}
     if(act==='open-requests') return {id,canConfirmEntry:true,status:'SUCCEEDED'}
     const c=db.cards.find(x=>x.id===order.memberCardId)
     const change=n=>{
@@ -110,17 +147,22 @@ export function simulate(path,body={},method='GET') {
     order.status='RESERVED'
     return commit({order})
   }
+  if(area==='access-credentials'){
+    if(order?.status!=='RESERVED'||now>=Date.parse(order.endAt)) fail('该模拟凭证不可用')
+    return {password:'演示 · 000000',validTo:order.endAt}
+  }
   if(area==='access-points') return {storeId:'1'}
   if(area==='visits'){
-    if(num==='current') return {visit:db.visits.find(v=>v.status==='IN_STORE')}
+    if(num==='current') return {visit:db.visits.find(v=>v.status==='IN_STORE'&&(!param('storeId')||v.storeId===param('storeId')))}
     if(!num && method==='GET') return list(db.visits)
     if(!num){
       if(order.status!=='RESERVED'||db.visits.some(v=>v.status==='IN_STORE')) fail('请核对当前入场状态')
       order.status='IN_USE'
-      const v={id,orderId:order.id,storeName:order.storeName,status:'IN_STORE',entryAt:time,authorizedEndAt:order.endAt}
+      const v={id,storeId:order.storeId,orderId:order.id,storeName:order.storeName,status:'IN_STORE',entryAt:time,authorizedEndAt:order.endAt}
       db.visits.unshift(v)
       return commit(v)
     }
+    if(route.endsWith('/settlement/revisions')) return list(visit.exitAt?[{id:visit.id,version:1,reason:'离场初次结算',totalDueCent:0,createdAt:visit.exitAt}]:[])
     if(!act) return visit
     if(act==='finish'){
       visit.exitAt=time
