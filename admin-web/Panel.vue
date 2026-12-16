@@ -1,0 +1,319 @@
+<script setup>
+import {computed,ref,inject,onMounted,nextTick} from 'vue'
+import {Clock3, Users, MapPin, CircleCheck, RefreshCw, Search, Plus, Wallet, Activity, Store, ListChecks} from '@lucide/vue'
+import {ElMessage} from 'element-plus'
+import routes from './routes.json'
+import {call,route,uid} from './api'
+import DailyReport from './DailyReport.vue'
+import {columnsFor} from './columns.js'
+import {label,show} from './labels'
+import Heatmap from './Heatmap.vue'
+import Field from './Field.vue'
+import Actions from './Actions.vue'
+import Permissions from './Permissions.vue'
+import {changes} from './permissions.js'
+import {drawerTitle,applicable,caption} from './detail.js'
+import Details from './Details.vue'
+const metrics={todayNetReceiptCent:Wallet,confirmedInStoreCount:Activity,storeCount:Store,openReviewCount:ListChecks}
+const reviewing=ref(false),backButton=ref()
+const {allowed,stores,refreshStores,user}=inject('ctx')
+const props=defineProps({op:Object,ids:{type:Object,default:()=>({})}})
+const op=props.op,p=op.p
+const chinaDate=(days=0)=>new Date(Date.now()+28800000-days*86400000).toISOString().slice(0,10)
+const query=ref({date:chinaDate(),startDate:chinaDate(6),endDate:chinaDate(),page:1,pageSize:20,...props.ids})
+const filters=op.params.filter(f=>f.in==='query'&&!['page','pageSize'].includes(f.name)||f.in==='path'&&!props.ids[f.name])
+if(p==='review-tasks'){
+ query.value.status='OPEN'
+}
+const paged=op.params.some(f=>f.name==='page')
+const result=ref(),error=ref(''),loading=ref(false),trend=ref([]),pending=ref([]),trendError=ref('')
+const record=computed(()=>result.value?.data)
+const rows=computed(()=>record.value?.items||record.value?.buckets||(Array.isArray(record.value)?record.value:null))
+const columns=computed(()=>columnsFor(p,rows.value))
+const taskNote=row=>row.evidenceSummary?.match(/(?:^|; )note=(.*?)(?=; [a-zA-Z]+=|$)/)?.[1]||show('summary',row.summary)
+const occupancy=ref(), heatError=ref(''), taskError=ref('')
+const cellValue=(k,row)=>{
+ if(p==='staff'&&k==='permissions')return row.role==='ADMIN'?'全部权限':(row.permissions?.length||0)+' 项'
+ if(p==='staff'&&k==='status'&&row.status==='ACTIVE')return '已启用'
+ if(k==='storeId')return storeName(row[k])
+ if(k==='evidenceSummary')return taskNote(row)
+ if(k==='status'&&p==='review-tasks'&&row[k]==='OPEN')return '待处理'
+ if(k==='inStoreVisitId')return row[k]?'在场':'—'
+ return show(k,row[k])
+}
+const storeName=id=>!id?'未关联门店':stores.value.find(s=>s.id===id)?.name||('门店 '+id)
+const max=computed(()=>Math.max(1,...trend.value.map(x=>Math.abs(x.netReceiptCent||0))))
+const child=ref(),focus=ref(),childIds=ref({}),drawer=ref(false)
+const action=ref(),dialog=ref(false),values=ref({}),saving=ref(false),problem=ref(''),receipt=ref(),preview=ref()
+let key,tag,previous
+const context=ref({})
+const base=p.split('/')[0]
+const detail=routes.find(o=>o.m==='get'&&o.p.startsWith(p+'/{')&&o.p.endsWith('}')&&allowed(o))
+const candidates=routes.filter(o=>allowed(o)&&!(o.p===p&&o.m===op.m)&&(
+ (o.p===p&&o.m!=='get')||o.p.startsWith(p+'/video/')||
+ (o.p.startsWith(p+'/')&&!o.p.slice(p.length+1).includes('/')&&!o.p.endsWith('}')&&
+ !['merchant/credit','merchant/credit-events'].includes(o.p))))
+const links=computed(()=>{
+ const available=candidates.filter(o=>applicable(o,record.value))
+ if(p!=='review-tasks/{taskId}')return available
+ const priority=o=>o.p.endsWith('/processing')?0:o.p.endsWith('/resolution')?1:2
+ return available.sort((a,b)=>priority(a)-priority(b))
+})
+const isDetails=computed(()=>record.value&&!rows.value&&!filters.length&&!['dashboard','reports/daily'].includes(p))
+const accessEdit=computed(()=>action.value?.fields.some(f=>f.name==='permissions'))
+const difference=computed(()=>changes(record.value,values.value))
+const self=computed(()=>p==='staff/{staffId}'&&record.value?.id===user.value.id)
+const roleCatalog=ref(false)
+const permissionOptions=route('staff','post').fields.find(f=>f.name==='permissions').options
+const draftGrants=ref([])
+function selectRole(role){
+ if(values.value.role==='OPERATOR')draftGrants.value=values.value.permissions
+ values.value.role=role
+ values.value.permissions=role==='ADMIN'?[]:draftGrants.value
+}
+const related={'customers/{userId}/orders':'orders/{orderId}','customers/{userId}/visits':'visits/{visitId}',settlements:'visits/{visitId}/settlement','settlement-revisions':'visits/{visitId}/settlement'}
+function missing(fields,obj){
+ return fields.find(f=>f.r&& !f.type?.includes('null') && (obj[f.name]==null||obj[f.name]===''))
+}
+let sequence=0
+async function load(reset=false){
+ const run=++sequence
+ if(reset)query.value.page=1
+ const miss=missing(filters,query.value)
+ if(miss){error.value='请选择或填写'+label(miss.name);result.value=null;loading.value=false;return}
+ loading.value=true;error.value='';trendError.value=''
+ try{
+ const res=await call(op,query.value)
+ if(run!==sequence)return
+ result.value=res
+ if(p==='dashboard'){
+ const storeId=query.value.storeId
+ const read=(path,params)=>allowed(route(path))?call(route(path),params):null
+ const [a,b,c]=await Promise.allSettled([
+   read('reports/trends',{storeId,startDate:chinaDate(6),endDate:chinaDate()}),
+   read('review-tasks',{page:1,pageSize:5,status:'OPEN'}),
+   read('reports/occupancy',{storeId,date:chinaDate(),page:1,pageSize:6})
+ ])
+ if(run!==sequence)return
+ trend.value=a.value?.data?.items||[]
+ pending.value=b.value?.data?.items||[]
+ occupancy.value=c.value?.data
+ trendError.value=a.reason?.message||''
+ taskError.value=b.reason?.message||''
+ heatError.value=c.reason?.message||''
+ }
+ }catch(e){if(run===sequence){error.value=e.message;result.value=null}}
+ finally{if(run===sequence)loading.value=false}
+}
+onMounted(()=>{if(!missing(filters,query.value))load()})
+function open(o,ids=props.ids,row){
+ child.value=o;childIds.value=ids;focus.value=row;drawer.value=true
+}
+function inspectTask(r){
+ const target=route('review-tasks/{taskId}')
+ if(allowed(target))open(target,{taskId:r.id},r)
+ else open(null,{},r)
+}
+function inspect(row){
+ const next=detail||route(related[p])
+ if(next&&allowed(next)){
+ const name=next.params.find(f=>f.in==='path').name
+ open(next,{...props.ids,[name]:row[name]??row.id},row)
+ }else open(null,props.ids,row)
+}
+function start(o,row=record.value,ids=props.ids){
+ if(o.m==='get'){open(o,ids);return}
+ context.value=ids;tag=row?.etag||result.value?.etag
+ reviewing.value=false;action.value=o;problem.value='';key=uid();previous=null
+ const init={}
+ for(const f of o.fields){
+ const n=f.name
+ if(f.type==='array')init[n]=[]
+ if(['name','model','address','description','longitude','latitude','images','capacity','cardType','priceCent','totalCount','permissions','role','openTime','closeTime','endsNextDay','is24h','slotPriceCent','overtimePriceCent','overtimeCapCent','defaultEntryDeviceId'].includes(n)&&row?.[n]!=null)init[n]=JSON.parse(JSON.stringify(row[n]))
+ if(base==='review-tasks'&&['visitId','orderId','snapshotId'].includes(n)&&row?.[n])init[n]=row[n]
+ if(n==='expectedUpdatedAt')init[n]=row?.updatedAt
+ if(n==='expectedVersion')init[n]=row?.version
+ if(n==='expectedSettlementVersion')init[n]=row?.settlementVersion
+ if(n==='date')init[n]=query.value.date
+ if(n==='storeId')init[n]=query.value.storeId
+ if(n==='previewHash')init[n]=preview.value?.previewHash
+ if(o.p.endsWith('/rules')&&preview.value?.[n]!=null)init[n]=preview.value[n]
+ }
+ if(o.p==='staff')init.role='OPERATOR'
+ draftGrants.value=init.permissions||[]
+ values.value=init;dialog.value=true
+}
+const summary=computed(()=>{
+ const editing=p==='staff/{staffId}'
+ const entries=Object.entries({...(editing?{username:record.value.username}:context.value),...values.value})
+  .filter(([k,x])=>!/password/i.test(k)&&x!=null&&x!==''&&!(accessEdit.value&&k==='permissions'))
+  .map(([k,x])=>[label(k),x instanceof File?x.name:k==='storeId'?storeName(x):show(k,x)])
+ if(accessEdit.value){
+  const {added,removed}=difference.value
+  if(editing&&record.value.role!==values.value.role){
+   const role=entries.find(([key])=>key===label('role'))
+   role[1]=show('role',record.value.role)+' → '+role[1]
+  }
+  if(values.value.role==='ADMIN')entries.push(['授权范围','全部业务权限及管理员专属操作'])
+  else if(added.length)entries.push([editing?'新增权限':'业务权限',added])
+  else if(!values.value.permissions.length)entries.push(['业务权限','未分配'])
+  if(removed.length)entries.push(['收回权限',removed])
+ }
+ return entries
+})
+async function submit(){
+ if(saving.value)return
+ const o=action.value,v=values.value
+ const miss=missing(o.fields,v)
+ if(miss){problem.value='请填写'+label(miss.name);return}
+ problem.value=''
+ if(accessEdit.value&&o.m==='patch'&&record.value.role===v.role&&!difference.value.added.length&&!difference.value.removed.length){
+  problem.value='角色和权限没有变化';return
+ }
+ if(base==='staff'&&v.status===record.value?.status&&o.m==='put'){problem.value='账号状态没有变化';return}
+ if(base==='staff'&&!v.reason?.trim()){problem.value='请填写操作原因';return}
+ if(!reviewing.value){
+  reviewing.value=true
+  await nextTick()
+  backButton.value?.$el.focus()
+  return
+ }
+ saving.value=true
+ try{
+ const fingerprint=JSON.stringify(v,(_,x)=>x instanceof File?[x.name,x.size,x.lastModified]:x)
+ if(previous&&previous!==fingerprint)key=uid()
+ previous=fingerprint
+ const res=await call(o,{...context.value,...v},key,tag)
+ if(o.p==='stores/{storeId}/images'&&res.data?.objectKey){
+   const patch=route('stores/{storeId}','patch')
+   if(allowed(patch)){
+     start(patch)
+     values.value.images.push(res.data.objectKey)
+     ElMessage.success('照片已加入，保存资料后展示')
+     return
+   }
+ }
+ dialog.value=false
+ if(o.p.endsWith('/rule-preview'))preview.value={...v,previewHash:res.data.previewHash}
+ else if(o.p.endsWith('/rules'))preview.value=null
+ if(o.p==='me/password'||self.value){location.reload();return}
+ ElMessage.success(res.accepted?'已受理，请查询最终状态':'提交成功')
+ if(res.data&&Object.keys(res.data).length)receipt.value=res.data
+ if(base==='stores')refreshStores()
+ if(o.m==='delete'){result.value=null;return}
+ await load()
+ }catch(e){if(e instanceof Error)problem.value=e.message}
+ finally{saving.value=false}
+}
+</script>
+<template>
+<section class="screen" v-loading="loading">
+<form v-if="!isDetails" class="bar filters" :class="{compact:p==='dashboard'}" @submit.prevent="load(true)">
+<Field v-for="f in filters" :key="f.name" :f="f" :resource="p" :stores="stores" v-model="query[f.name]"/>
+<el-button native-type="submit" :disabled="loading"><component :is="filters.length?Search:RefreshCw" :size="15"/>{{filters.length?'查询':'刷新'}}</el-button>
+<el-button v-if="p==='staff'" @click="roleCatalog=true">角色权限</el-button>
+<Actions :links="links" @start="start"/>
+</form>
+<el-alert v-if="error" :title="error" type="error" :closable="false"><button @click="load()">重新加载 ↻</button></el-alert>
+<template v-if="record">
+<template v-if="p==='dashboard'">
+<div class="kpis"><div v-for="(icon,k) in metrics" class="kpi" :key="k"><span>{{label(k)}}<component :is="icon" :size="16" :stroke-width="1.7"/></span><strong class="kpi-value">{{show(k,record[k])}}</strong></div></div>
+<p class="muted updated"><span v-if="record.unknownOccupancyStoreCount">人数未知门店 {{record.unknownOccupancyStoreCount}}　·　</span>更新于 {{show('asOf',record.asOf)}}</p>
+<section v-if="allowed(route('review-tasks'))" class="inbox">
+<h2>待处理异常 <small>全部门店</small><a href="#review-tasks">异常中心</a></h2>
+<p v-if="taskError" role="alert">{{taskError}}</p>
+<button class="task" v-for="r in pending" :key="r.id" @click="inspectTask(r)">
+<strong>{{show('category',r.category)}}</strong><span>{{storeName(r.storeId)}}</span>
+<span>{{taskNote(r)}}</span><time>{{show('createdAt',r.createdAt)}}</time></button>
+<p v-if="!taskError&&!pending.length" class="muted caught-up"><CircleCheck :size="16"/>暂无待办</p>
+</section>
+<p v-if="heatError" role="alert">在场统计加载失败 · {{heatError}}</p>
+<Heatmap v-else-if="occupancy" :report="occupancy"/>
+<a v-if="occupancy?.total>occupancy?.items.length" href="#reports/occupancy">查看所有门店</a>
+<section v-if="allowed(route('reports/trends'))" class="income"><h2>近 7 天净收入</h2>
+<p v-if="trendError" role="alert">{{trendError}}</p><div class="chart" :class="{zero:!trend.some(x=>x.netReceiptCent)}" v-else-if="trend.length"><div v-for="x in trend" :key="x.date"><small>{{show('netReceiptCent',x.netReceiptCent)}}</small><i :style="{height:Math.abs(x.netReceiptCent||0)/max*145+2+'px',background:x.netReceiptCent<0?'#d56858':''}"/>{{x.date.slice(5)}}</div></div>
+<el-empty v-else description="暂无趋势数据"/></section>
+
+</template>
+<DailyReport v-else-if="p==='reports/daily'" :record="record"/>
+<template v-else-if="rows">
+<Heatmap v-if="p==='reports/occupancy'" :report="record"/>
+<div v-else-if="['stores','devices'].includes(p)&&rows.length" class="inventory">
+<button v-for="r in rows" :key="r.id" @click="inspect(r)">
+<strong>{{r.name}}<small v-if="r.batteryPercent!=null&&r.batteryPercent<=20" class="battery-alert">电量 {{show('batteryPercent',r.batteryPercent)}}</small></strong>
+<template v-if="p==='stores'">
+<span class="address"><MapPin :size="14"/>{{r.address}}</span>
+<span class="store-meta"><Clock3 :size="14"/>{{r.is24h?'全天营业':(r.openTime?.slice(0,5)||'—')+' – '+(r.closeTime?.slice(0,5)||'—')}} <Users :size="14"/>{{r.capacity??'—'}} 人</span>
+<span class="card-foot"><span class="state" :class="{online:r.status==='OPEN'&&!r.admissionPaused}">{{r.admissionPaused?'暂停入场':r.status==='OPEN'?'营业中':show('status',r.status)}}</span>
+<span v-if="r.slotPriceCent!=null">{{show('slotPriceCent',r.slotPriceCent)}} <small> / 时段</small></span></span>
+</template>
+<template v-else>
+<span class="address">{{storeName(r.storeId)}} · {{show('deviceType',r.deviceType)}}</span>
+<span class="card-foot"><span class="state" :class="{online:r.onlineStatus==='ONLINE'}">{{show('onlineStatus',r.onlineStatus)}}</span><small>上报于 {{show('observedAt',r.observedAt)}}</small></span>
+</template>
+</button></div>
+<el-table v-else :data="rows" @row-click="inspect" :empty-text="p==='review-tasks'?'暂无符合条件的异常任务':'暂无记录'" highlight-current-row>
+<el-table-column v-for="k in columns" :key="k" :label="k==='evidenceSummary'?'异常情况':label(k)" :min-width="k==='evidenceSummary'?260:/At$/.test(k)?185:k==='date'?122:p.startsWith('reports/')||p==='review-tasks'?106:145" :align="/Cent$|Count$|Rate$/.test(k)?'right':'left'" show-overflow-tooltip><template #default="{row}"><span :class="{signal:k==='status'}">{{cellValue(k,row)}}</span></template></el-table-column>
+<el-table-column fixed="right" label="操作" width="86"><template #default><button>详情</button></template></el-table-column>
+</el-table>
+<el-pagination v-if="paged&&Number(record.total)>0" layout="total, prev, pager, next" v-model:current-page="query.page" :page-size="20" :total="Number(record.total)" @current-change="load()"/>
+</template>
+<Details v-else :record="record" :resource="p">
+ <div v-if="isDetails" class="bar detail-actions">
+  <Actions compact :links="links" @start="start"/>
+  <template v-if="p==='review-tasks/{taskId}'">
+   <el-button v-if="record.orderId&&allowed(route('orders/{orderId}'))" @click="open(route('orders/{orderId}'),{orderId:record.orderId})">关联订单</el-button>
+   <el-button v-if="record.visitId&&allowed(route('visits/{visitId}'))" @click="open(route('visits/{visitId}'),{visitId:record.visitId})">到店记录</el-button>
+  </template>
+  <el-button :aria-label="'刷新'+drawerTitle(op)" @click="load()"><RefreshCw :size="15"/></el-button>
+ </div>
+</Details>
+</template>
+<el-drawer v-if="p==='staff'" v-model="roleCatalog" append-to-body destroy-on-close title="角色权限" size="min(660px,96vw)">
+ <section class="roles"><h2>管理员</h2><p>拥有全部业务权限，可管理员工、配置门店及处理退款。</p>
+  <h2>运营人员</h2><p>按员工单独授权，未分配的业务权限默认关闭。</p>
+  <Permissions role="OPERATOR" :model-value="permissionOptions"/>
+ </section>
+</el-drawer>
+<el-drawer append-to-body destroy-on-close v-model="drawer" :title="drawerTitle(child)" :size="child?.params.some(f=>f.name==='page')?'min(920px,96vw)':'min(688px,96vw)'" @closed="load()">
+<Panel v-if="child" :op="child" :ids="childIds"/>
+<template v-else>
+<el-button v-if="p.endsWith('/slots')&&allowed(route(p+'/{slotId}','patch'))" @click="start(route(p+'/{slotId}','patch'),focus,{...ids,slotId:focus.slotId||focus.id})">调整时段</el-button>
+<el-button v-if="p.endsWith('/credit-events')&&base==='customers'&&allowed(route('credit-events/{creditEventId}/reversal','post'))" @click="start(route('credit-events/{creditEventId}/reversal','post'),focus,{creditEventId:focus.id})">冲正信用记录</el-button>
+<DailyReport v-if="p==='reports/trends'" :record="focus"/>
+<Details v-else :record="focus" :resource="p"/></template></el-drawer>
+<el-dialog v-model="dialog" append-to-body destroy-on-close align-center class="editor"
+ :title="action&&caption(action)" :width="accessEdit?'min(600px,94vw)':'min(496px,94vw)'"  :close-on-click-modal="false" :show-close="!saving"
+ :close-on-press-escape="!saving" @closed="values={}">
+ <form class="edit" @submit.prevent="submit">
+  <div v-show="!reviewing" class="form-fields">
+   <template v-for="f in action.fields" :key="f.name">
+    <div v-if="f.name==='role'" class="field">
+     <span>角色</span>
+     <el-radio-group :model-value="values.role" aria-label="角色" @update:model-value="selectRole">
+      <el-radio-button value="OPERATOR">运营人员</el-radio-button>
+      <el-radio-button value="ADMIN">管理员</el-radio-button>
+     </el-radio-group>
+    </div>
+    <Permissions v-else-if="f.name==='permissions'" editable :role="values.role" v-model="values.permissions"/>
+    <Field v-else :f="f" :resource="p" :stores="stores" v-model="values[f.name]"/>
+   </template>
+  </div>
+  <template v-if="reviewing">
+   <dl v-if="summary.length" class="facts"><div v-for="([key,value],i) in summary" :key="i"><dt>{{key}}</dt><dd v-if="Array.isArray(value)" class="grant-diff" :class="{removed:key==='收回权限'}"><span v-for="code in value" :key="code">{{show('permissions',code)}}</span></dd><dd v-else>{{value}}</dd></div></dl>
+   <p v-else>确认执行「{{action.title}}」？</p>
+   <p v-if="p==='staff/{staffId}'" class="access-warning">{{self?'提交后你将退出登录。':'提交后该员工需重新登录。'}}{{values.status==='DISABLED'?'停用后将无法登录。':''}}{{values.role==='OPERATOR'&&record.role==='ADMIN'?'该账号将失去管理员专属权限。':''}}</p>
+   <p v-if="action.m==='delete'" role="alert">删除后无法恢复。</p>
+  </template>
+  <p v-if="problem" role="alert">{{problem}}</p>
+  <footer>
+   <el-button ref="backButton" :disabled="saving" @click="reviewing?reviewing=false:dialog=false">{{reviewing?'返回修改':'取消'}}</el-button>
+   <el-button v-if="reviewing" :type="action.m==='delete'?'danger':'primary'" native-type="submit" :loading="saving">确认提交</el-button>
+   <el-button v-else type="primary" native-type="submit">核对信息</el-button>
+  </footer>
+ </form>
+</el-dialog>
+<el-dialog append-to-body :model-value="!!receipt" title="操作结果" width="min(620px,95vw)" @close="receipt=null"><DailyReport v-if="p==='reports/daily'&&receipt.summary" :record="receipt.summary"/>
+<Details v-else :record="receipt"/></el-dialog>
+</section>
+</template>

@@ -208,7 +208,7 @@ class FoundationIntegrationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"LAST", "SHARED", "UNKNOWN", "ROLLBACK", "NEVER_GRANTED", "STALE"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"LAST", "SHARED", "UNKNOWN", "ROLLBACK", "NEVER_GRANTED", "STALE", "COUNT_CARD", "MONTH_CARD"})
     void cancellationRecalculatesCredentialTarget(String scenario) throws Exception {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE id=?", store);
@@ -216,8 +216,10 @@ class FoundationIntegrationTest {
         var start = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(2).withNano(0);
         boolean shared = scenario.equals("SHARED");
         // Each case uses the same fixture customer, so choose disjoint store slots.
-        start = start.toLocalDate().atStartOfDay().plusHours(List.of("LAST","SHARED","UNKNOWN","ROLLBACK","NEVER_GRANTED","STALE").indexOf(scenario) * 4L);
-        long order = paidOrder(customer, store, start.plusHours(1));
+        start = start.toLocalDate().atStartOfDay().plusHours(List.of("LAST","SHARED","UNKNOWN","ROLLBACK","NEVER_GRANTED","STALE","COUNT_CARD","MONTH_CARD").indexOf(scenario) * 4L);
+        boolean byCard = scenario.endsWith("_CARD");
+        long order = byCard ? cardOrder(customer, store, start.plusHours(1), scenario)
+                : paidOrder(customer, store, start.plusHours(1));
         long user = jdbc.queryForObject("SELECT user_id FROM booking_order WHERE id=?", Long.class, order);
         var basis = new ArrayList<String>();
         basis.add(Long.toString(order));
@@ -286,7 +288,15 @@ class FoundationIntegrationTest {
         assertEquals(unknown ? "CANCEL_PENDING" : "CANCELLED",
                 jdbc.queryForObject("SELECT status FROM booking_order WHERE id=?",String.class,order));
         assertEquals(unknown ? 1 : 0, jdbc.queryForObject("SELECT reserved_count FROM store_slot WHERE id=?",Integer.class,slot));
-        assertEquals(unknown ? 0 : 1, refundCount(order));
+        assertEquals(unknown || byCard ? 0 : 1, refundCount(order));
+        if (byCard) {
+            visitHttp("POST", path, customer, input, 202, false);
+            boolean countCard = scenario.equals("COUNT_CARD");
+            assertEquals(1, count("SELECT COUNT(*) FROM card_ledger WHERE order_id=? AND reversal_of_id IS NOT NULL AND kind=?",
+                    order, countCard ? "RETURN" : "RELEASE"));
+            assertEquals(countCard ? 2 : null, jdbc.queryForObject("SELECT c.remaining_count FROM member_card c "
+                    + "JOIN booking_order o ON o.member_card_id=c.id WHERE o.id=?", Integer.class, order));
+        }
         assertEquals(neverGranted ? "NOT_GRANTED" : shared || unknown ? "ACTIVE" : "REVOKED",
                 jdbc.queryForObject("SELECT observed_status FROM access_credential WHERE id=?",String.class,credential));
         if (shared) {
@@ -298,6 +308,23 @@ class FoundationIntegrationTest {
                     java.time.LocalDateTime.class,credential));
             assertEquals("RESOLVED",jdbc.queryForObject("SELECT status FROM review_task WHERE business_key=?",String.class,prefix));
         }
+    }
+
+    private long cardOrder(String customer, long store, java.time.LocalDateTime start, String type) throws Exception {
+        jdbc.update("INSERT INTO card_product(merchant_id,name,card_type,total_count,price_cent) VALUES(?,?,?,?,1000)",
+                merchantA, prefix, type, type.equals("COUNT_CARD") ? 2 : null);
+        String product = jdbc.queryForObject("SELECT id FROM card_product WHERE merchant_id=? AND name=?",
+                String.class, merchantA, prefix);
+        String card = visitHttp("POST", "/app/member-cards", customer, Map.of("productId", product), 201, false)
+                .path("id").asText();
+        visitHttp("POST", "/app/member-cards/" + card + "/mock-payment", customer, Map.of(), 200, false);
+        jdbc.update("INSERT INTO store_slot(merchant_id,store_id,start_at,end_at,capacity,price_cent) VALUES(?,?,?,?,10,1000)",
+                merchantA, store, start, start.plusHours(1));
+        String slot = jdbc.queryForObject("SELECT id FROM store_slot WHERE store_id=? AND start_at=?", String.class, store, start);
+        long order = visitHttp("POST", "/app/orders", customer,
+                Map.of("slotId", slot, "benefitType", type, "memberCardId", card), 201, false).path("id").asLong();
+        visitHttp("POST", "/app/orders/" + order + "/benefit-confirmation", customer, Map.of(), 200, false);
+        return order;
     }
 
     private long paidOrder(String customer,long store,java.time.LocalDateTime start) throws Exception {
@@ -428,6 +455,22 @@ class FoundationIntegrationTest {
         var current=visitHttp("GET","/app/visits/current?storeId="+store,customer,null,200,false).path("visit");
         assertEquals(deviceEntry ? "DEVICE" : source,current.path("entrySource").asText());
         String id=current.path("id").asText();
+        if (source.equals("SELF_CONFIRM")) {
+            long fourth = paidOrder(customer, store, activeStart.plusHours(3));
+            String visitPath = "/app/visits/" + id;
+            assertEquals(second, visitHttp("GET", visitPath, customer, null, 200, false).path("lastOrderId").asLong());
+            long third = paidOrder(customer, store, activeStart.plusHours(2));
+            var extended = visitHttp("GET", visitPath, customer, null, 200, false);
+            assertEquals(fourth, extended.path("lastOrderId").asLong());
+            assertEquals(activeStart.plusHours(4), java.time.OffsetDateTime.parse(
+                    extended.path("authorizedEndAt").asText()).withOffsetSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime());
+            assertEquals(1, count("SELECT COUNT(*) FROM visit_order WHERE visit_id=?", id));
+            visitHttp("POST", "/app/orders/"+third+"/cancellation", customer, Map.of("reason","行程调整"), 202, false);
+            var shortened = visitHttp("GET", visitPath, customer, null, 200, false);
+            assertEquals(current.path("authorizedEndAt"), shortened.path("authorizedEndAt"));
+            assertEquals(second, shortened.path("lastOrderId").asLong());
+            assertEquals(1, count("SELECT COUNT(*) FROM booking_order WHERE id=? AND status='RESERVED'", fourth));
+        }
         assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_ON'",store));
         deviceEvents.recoverEvents();
         assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_ON' AND status='SUCCEEDED'",store));

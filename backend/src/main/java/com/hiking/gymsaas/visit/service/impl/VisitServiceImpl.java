@@ -164,6 +164,7 @@ public class VisitServiceImpl implements VisitService {
         long id = Ids.parse(visitId);
         return idempotency.execute("finishVisit", "POST", "/api/v1/app/visits/" + id + "/finish", key,
                 Map.of(), VisitViews.FinishResult.class, () -> {
+                    booking.lockCustomerUser(userId);
                     var visit = visits.lockVisit(id);
                     if (visit == null || !visit.getUserId().equals(userId)) {
                         throw new BusinessException(ErrorCode.NOT_FOUND);

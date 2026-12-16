@@ -122,6 +122,6 @@ public interface BookingOrderMapper extends BaseMapper<BookingOrder> {
     List<Long> expiredCandidates(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
     @Select("SELECT id FROM booking_order WHERE status = 'CANCEL_PENDING' AND capacity_held = 1 "
-            + "AND benefit_type = 'TIME_FEE' AND id > #{after} ORDER BY id LIMIT #{limit}")
+            + "AND id > #{after} ORDER BY id LIMIT #{limit}")
     List<Long> pendingCancellations(@Param("after") long after, @Param("limit") int limit);
 }

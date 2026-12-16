@@ -6,6 +6,7 @@ import com.hiking.gymsaas.booking.mapper.CancellationMapper;
 import com.hiking.gymsaas.booking.model.entity.BookingOrder;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
+import com.hiking.gymsaas.card.service.CardBenefitReturn;
 import com.hiking.gymsaas.payment.service.PaymentService;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -20,8 +21,11 @@ public class PaidCancellation {
     private final BookingOrderMapper orders;
     private final CancellationMapper targets;
     private final PaymentService payments;
+    private final CardBenefitReturn benefits;
 
-    public PaidCancellation(BookingMapper booking, BookingOrderMapper orders, CancellationMapper targets, PaymentService payments) {
+    public PaidCancellation(BookingMapper booking, BookingOrderMapper orders, CancellationMapper targets, PaymentService payments,
+                            CardBenefitReturn benefits) {
+        this.benefits=benefits;
         this.booking=booking;
         this.orders=orders;
         this.targets=targets;
@@ -29,8 +33,7 @@ public class PaidCancellation {
     }
 
     public void start(BookingOrder order, String reason) {
-        if (!"TIME_FEE".equals(order.getBenefitType()) ||
-                booking.inStoreVisitsForOrder(order.getId(),order.getMerchantId(),order.getUserId())>0) {
+        if (booking.inStoreVisitsForOrder(order.getId(),order.getMerchantId(),order.getUserId())>0) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
         if (orders.markCancelPendingScoped(order.getId(),order.getMerchantId(),order.getUserId(),booking.lockedNow(),reason)!=1) {
@@ -65,11 +68,16 @@ public class PaidCancellation {
 
     public void finish(BookingOrder order) {
         long id=order.getId(), user=order.getUserId(), merchant=order.getMerchantId();
-        if (!"TIME_FEE".equals(order.getBenefitType()) || waiting(order)) return;
+        if (waiting(order)) return;
         var now=booking.lockedNow();
         if (orders.settleCancelPendingScoped(id,merchant,user,now)!=1) return;
         long amount=order.getBaseAmountCent();
-        if (amount>0) payments.refundOrderFeeOnce(merchant,user,id,amount);
+        if ("TIME_FEE".equals(order.getBenefitType())) {
+            if (amount>0) payments.refundOrderFeeOnce(merchant,user,id,amount);
+        } else {
+            if (order.getMemberCardId()==null || amount!=0) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            benefits.restore(merchant, user, order.getMemberCardId(), id);
+        }
         if (booking.releaseCapacity(order.getSlotId(),merchant,order.getStoreId())!=1) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }

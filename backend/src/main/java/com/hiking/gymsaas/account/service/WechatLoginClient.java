@@ -1,6 +1,9 @@
 package com.hiking.gymsaas.account.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
@@ -12,6 +15,7 @@ import org.springframework.web.client.RestClientException;
 @Component
 @Profile("!bootstrap")
 public class WechatLoginClient {
+    private static final ObjectReader RESPONSE = JsonMapper.builder().build().reader();
     private final RestClient client;
     private final String appId;
     private final String secret;
@@ -30,10 +34,12 @@ public class WechatLoginClient {
     public WechatIdentity exchange(String code) {
         if (appId.isBlank() || secret.isBlank()) throw new BusinessException(ErrorCode.DEPENDENCY_UNAVAILABLE);
         try {
-            JsonNode result = client.get().uri(b -> b.scheme("https").host("api.weixin.qq.com")
+            // code2Session 也会用 text/plain 返回 JSON，只在此接口显式解析。
+            String body = client.get().uri(b -> b.scheme("https").host("api.weixin.qq.com")
                     .path("/sns/jscode2session").queryParam("appid", "{appid}").queryParam("secret", "{secret}")
                     .queryParam("js_code", "{code}").queryParam("grant_type", "authorization_code")
-                    .build(appId, secret, code)).retrieve().body(JsonNode.class);
+                    .build(appId, secret, code)).retrieve().body(String.class);
+            JsonNode result = body == null ? null : RESPONSE.readTree(body);
             if (result == null || !result.isObject()) throw new BusinessException(ErrorCode.DEPENDENCY_UNAVAILABLE);
             int error = result.path("errcode").asInt(0);
             if (error == 40029 || error == 40163) throw new BusinessException(ErrorCode.UNAUTHENTICATED);
@@ -42,7 +48,7 @@ public class WechatLoginClient {
                 throw new BusinessException(ErrorCode.DEPENDENCY_UNAVAILABLE);
             }
             return new WechatIdentity(appId, openid);
-        } catch (RestClientException ex) {
+        } catch (RestClientException | JsonProcessingException ex) {
             // Upstream exception text can contain the code and app secret in its URL.
             throw new BusinessException(ErrorCode.DEPENDENCY_UNAVAILABLE);
         }

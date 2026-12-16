@@ -11,12 +11,14 @@ import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import org.springframework.stereotype.Repository;
 
 /**
  * 6.9/6.10 的复核待办联动：故障取消/赔付必须引用本商家未解决的复核待办。
  * 商户范围显式绑定 merchant_id（调用方为 ADMIN 身份，服务层已校验）。
  */
 @Mapper
+@Repository("operationReviewTaskMapper")
 @InterceptorIgnore(tenantLine = "true")
 public interface ReviewTaskMapper {
 

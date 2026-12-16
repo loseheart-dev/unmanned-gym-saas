@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.hiking.gymsaas.account.model.entity.Merchant;
 import com.hiking.gymsaas.store.model.entity.Store;
 import com.hiking.gymsaas.store.model.entity.StoreSlot;
+import com.hiking.gymsaas.gap.service.OccupancySamples;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -65,11 +66,29 @@ public interface GapMapper {
     @Select("SELECT COUNT(*) FROM store WHERE merchant_id = #{merchantId}")
     long storeCount(long merchantId);
 
-    @Select("SELECT COUNT(*) FROM business_event WHERE merchant_id = #{merchantId} "
-            + "AND event_type = 'STORE_OBSERVATION_HEALTH_CHANGED' AND target_type = 'STORE' "
-            + "AND target_id = #{storeId} AND occurred_at >= #{from} AND occurred_at < #{to}")
-    long healthEvents(@Param("merchantId") long merchantId, @Param("storeId") long storeId,
-                      @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+    // Bring forward the last transition before the range, not today's device status.
+    @Select("""
+            SELECT occurred_at, health, provider FROM (
+            (SELECT id, occurred_at, detail->>'$.messageHealth' AS health, detail->>'$.provider' AS provider
+             FROM business_event WHERE merchant_id=#{merchantId} AND target_type='STORE'
+             AND target_id=#{storeId} AND event_type='STORE_OBSERVATION_HEALTH_CHANGED'
+             AND occurred_at < #{from} ORDER BY occurred_at DESC, id DESC LIMIT 1)
+            UNION ALL
+            (SELECT id, occurred_at, detail->>'$.messageHealth' AS health, detail->>'$.provider' AS provider
+             FROM business_event WHERE merchant_id=#{merchantId} AND target_type='STORE'
+             AND target_id=#{storeId} AND event_type='STORE_OBSERVATION_HEALTH_CHANGED'
+             AND occurred_at >= #{from} AND occurred_at < #{to})
+            ) history ORDER BY occurred_at, id
+            """)
+    List<OccupancySamples.Health> healthHistory(long merchantId, long storeId, LocalDateTime from, LocalDateTime to);
+
+    @Select("""
+            SELECT user_id, entry_at, exit_at, entry_source, review_required
+            FROM visit_session WHERE merchant_id=#{merchantId} AND store_id=#{storeId}
+            AND entry_at < #{to} AND (exit_at IS NULL OR exit_at > #{from})
+            ORDER BY entry_at, id
+            """)
+    List<OccupancySamples.Visit> visitHistory(long merchantId, long storeId, LocalDateTime from, LocalDateTime to);
 
     @Select("SELECT * FROM merchant WHERE id = #{merchantId} FOR UPDATE")
     Merchant lockMerchant(long merchantId);

@@ -29,6 +29,21 @@ public class LocalObjectStorage {
         }
     }
 
+    public org.springframework.core.io.Resource publishedImage(String merchantId, String objectKey) {
+        // 仅接受门店上传服务生成的公开图片键，不能将任意数据库值解释为本地文件路径。
+        if (!objectKey.startsWith("stores/" + merchantId + "/")
+                || !objectKey.matches("stores/[0-9]+/[0-9]{8}/[a-f0-9]{32}[.](jpg|png|webp)")) return null;
+        try {
+            Path file = root.resolve(objectKey).toRealPath();
+            if (file.startsWith(root.toRealPath()) && Files.isRegularFile(file)) {
+                return new org.springframework.core.io.FileSystemResource(file);
+            }
+        } catch (IOException ignored) {
+            // 图片可能已被移除。
+        }
+        return null;
+    }
+
     public String publicUrl(String objectKey) {
         String base = publicBaseUrl.endsWith("/")
                 ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1) : publicBaseUrl;

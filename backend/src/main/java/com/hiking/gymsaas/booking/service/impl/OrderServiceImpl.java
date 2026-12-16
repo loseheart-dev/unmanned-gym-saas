@@ -2,6 +2,7 @@ package com.hiking.gymsaas.booking.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hiking.gymsaas.visit.mapper.VisitMapper;
 import com.hiking.gymsaas.booking.mapper.AdminOrderMapper;
 import com.hiking.gymsaas.booking.mapper.BookingMapper;
 import com.hiking.gymsaas.booking.mapper.BookingOrderMapper;
@@ -34,6 +35,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.hiking.gymsaas.common.security.DevAccess;
+import com.hiking.gymsaas.booking.mapper.LocalEntryMapper;
 import org.springframework.stereotype.Service;
 
 /**
@@ -46,6 +49,9 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class OrderServiceImpl implements OrderService {
+    private final VisitMapper visits;
+    private final DevAccess dev;
+    private final LocalEntryMapper localEntry;
     private final BookingMapper reader;
     private final BookingOrderMapper orders;
     private final AdminOrderMapper adminOrders;
@@ -63,7 +69,11 @@ public class OrderServiceImpl implements OrderService {
                             ReviewTaskMapper reviewTasks, PaymentService payments,
                             CardMapper cards, CardLedgerMapper cardLedger,
                             IdempotencyService idempotency, AuditService audit, ObjectMapper json, PaidCancellation cancellation,
-                            com.hiking.gymsaas.booking.mapper.CancellationMapper targets) {
+                            com.hiking.gymsaas.booking.mapper.CancellationMapper targets,
+                            DevAccess dev, LocalEntryMapper localEntry, VisitMapper visits) {
+        this.visits = visits;
+        this.dev = dev;
+        this.localEntry = localEntry;
         this.cancellation = cancellation;
         this.targets = targets;
         this.reader = reader;
@@ -185,7 +195,8 @@ public class OrderServiceImpl implements OrderService {
         return idempotency.execute("confirmCardBenefit", "POST",
                 "/api/v1/app/orders/" + id + "/benefit-confirmation", key, Map.of(),
                 OrderViews.OrderConfirmation.class, () -> {
-                    var order = orders.selectById(id);
+                    reader.lockCustomerUser(userId);
+                    var order = orders.lockOrderById(id);
                     if (order == null || !order.getUserId().equals(userId)) {
                         throw new BusinessException(ErrorCode.NOT_FOUND);
                     }
@@ -232,9 +243,38 @@ public class OrderServiceImpl implements OrderService {
                     order.setStatus("RESERVED");
                     order.setConfirmedAt(now);
                     orders.updateById(order);
+                    refreshVisitWindow(order);
+                    provisionLocalEntry(order);
                     return new IdempotencyService.Outcome<>(200,
                             new OrderViews.OrderConfirmation(storeView(order), null, true));
                 });
+    }
+
+    // 支付和取消都在顾客锁内重算。以实际入场订单为起点，空档之后的预约不提前记作使用。
+    private void refreshVisitWindow(BookingOrder changed) {
+        var visit = visits.lockActiveVisit(changed.getUserId(), changed.getStoreId());
+        if (visit == null || changed.getStartAt().isAfter(visit.getAuthorizedEndAt())) return;
+        Long entry = visits.lockEntryOrderId(visit.getId());
+        if (entry == null) return;
+        var last = orders.lockOrderScoped(entry, changed.getMerchantId(), changed.getUserId());
+        if (last == null || !last.getStoreId().equals(changed.getStoreId())) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
+        Long next;
+        while ((next = visits.nextReserved(changed.getUserId(), changed.getStoreId(), last.getEndAt())) != null) {
+            last = orders.lockOrderScoped(next, changed.getMerchantId(), changed.getUserId());
+        }
+        if (!last.getId().equals(visit.getLastOrderId())) {
+            visits.extendWindow(visit.getId(), last.getId(), last.getEndAt());
+        }
+    }
+
+    private void provisionLocalEntry(BookingOrder order) {
+        if (!dev.enabled()) return;
+        for (long device : localEntry.entrances(order)) {
+            localEntry.ensureCredential(order, device);
+            if (localEntry.addWindow(order, device) == 1) localEntry.activate(order, device);
+        }
     }
 
     private OrderViews.Order storeView(BookingOrder order) {
@@ -273,6 +313,7 @@ public class OrderServiceImpl implements OrderService {
                     if (probe == null || !probe.getUserId().equals(userId)) {
                         throw new BusinessException(ErrorCode.NOT_FOUND);
                     }
+                    reader.lockCustomerUser(userId);
                     var order = orders.lockOrderScoped(id, probe.getMerchantId(), userId);
                     if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     // 支付边界用锁内 DB 当前时间，与订单行锁串行
@@ -281,6 +322,9 @@ public class OrderServiceImpl implements OrderService {
                     if ("PENDING_PAYMENT".equals(order.getStatus())) {
                         if (!OrderRules.paymentAllowed(now, order.getPayDeadline())) {
                             throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
+                        }
+                        if (!"TIME_FEE".equals(order.getBenefitType())) {
+                            throw new BusinessException(ErrorCode.STATE_CONFLICT);
                         }
                         if (orders.confirmOrder(id, order.getMerchantId(), userId, now) != 1) {
                             // 行锁内状态已变（并发确认/过期），按最终状态返回或报过期
@@ -295,6 +339,8 @@ public class OrderServiceImpl implements OrderService {
                                 : payments.recordOrderFee(order.getMerchantId(), userId, id,
                                         order.getBaseAmountCent(),channel);
                         var reloaded = orders.selectById(id);
+                        refreshVisitWindow(reloaded);
+                        provisionLocalEntry(reloaded);
                         return new IdempotencyService.Outcome<>(200, new OrderViews.OrderConfirmation(
                                 withStoreNames(List.of(reloaded)).get(0),
                                 payment == null ? null : payment(payment), zero));
@@ -354,6 +400,7 @@ public class OrderServiceImpl implements OrderService {
                         }
                         case PAID_CANCEL -> {
                             cancellation.start(order, input.reason());
+                            refreshVisitWindow(order);
                             yield new IdempotencyService.Outcome<>(202, viewReloaded(id));
                         }
                     };
@@ -399,7 +446,10 @@ public class OrderServiceImpl implements OrderService {
                             }
                             reader.releaseCapacity(order.getSlotId(), merchantId, order.getStoreId());
                         }
-                        case "RESERVED" -> cancellation.start(order, input.reason());
+                        case "RESERVED" -> {
+                            cancellation.start(order, input.reason());
+                            refreshVisitWindow(order);
+                        }
                         case "CANCELLED" -> { /* 已完成：返回当前状态 */ }
                         case "CANCEL_PENDING" ->
                                 cancellation.finish(order);

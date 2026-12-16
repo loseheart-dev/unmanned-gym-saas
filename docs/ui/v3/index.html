@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MONO / 交互设计 v3</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#17181a;color:#f1f0ec;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;--line:#303033;--muted:#a9aaa8;--accent:#ff6135}
+header,nav,.actions{display:flex;align-items:center;gap:12px}header{height:68px;padding:0 26px;border-bottom:1px solid var(--line);background:#101113}
+b{letter-spacing:.15em;font-size:17px}b:before{content:"";display:inline-block;border:2.5px solid;border-right-color:transparent;width:16px;height:16px;border-radius:50%;vertical-align:-4px;margin-right:10px;transform:rotate(-26deg)}
+nav{margin:auto}button,a{background:transparent;border:none;color:var(--muted);text-decoration:none;font:inherit;cursor:pointer;padding:9px 13px;border-radius:7px}
+button:hover,a:hover{color:white;background:#26272b}nav [aria-current=true]{background:#efefeb;color:#101113;font-weight:600}
+small{color:var(--muted);font-size:12px}
+main{display:grid;grid-template-columns:212px 1fr;height:calc(100dvh - 68px)}
+aside{padding:18px 14px;background:#101113;border-right:1px solid var(--line);overflow:auto}
+aside button{display:flex;width:100%;justify-content:space-between;text-align:left;margin:2px 0}
+aside button[aria-current=true]{color:white;background:#292a2e}
+aside button[aria-current=true] small{color:var(--accent)}
+aside p{padding:0 12px;margin:8px 0 16px;color:var(--muted);font-size:12px}
+article{display:flex;align-items:center;justify-content:center;gap:clamp(32px,7vw,120px);overflow:auto;padding:28px;background:radial-gradient(#ffffff0e 1px,transparent 1px) 0 0/20px 20px}
+iframe{border:0;background:#0a0a0b;display:block;border-radius:30px;box-shadow:0 0 0 6px #303135,0 22px 54px #0005;width:390px;height:min(844px,calc(100dvh - 132px));flex-shrink:0}
+section{width:235px}h1{font-size:26px;font-weight:550;letter-spacing:-.03em;margin:12px 0}section p{color:#bdbdbf;line-height:1.85}section small{color:var(--accent);letter-spacing:.08em}
+.web article{display:block;padding:16px}.web iframe{width:100%;height:100%;box-shadow:0 0 0 1px var(--line);border-radius:8px}.web section{display:none}
+@media(max-width:950px){section{display:none}header{padding:0 8px}header small{display:none}nav,.actions{gap:0}button,a{padding:8px}}
+@media(max-width:690px){main{display:flex;flex-direction:column;height:calc(100dvh - 58px)}header{height:58px}b{font-size:0}aside{display:flex;flex:none;white-space:nowrap;padding:6px;gap:4px}aside p,aside small{display:none}article,.web article{padding:0;flex:1}iframe{height:100%;max-width:100%;border-radius:0;box-shadow:none}}
+</style>
+<header><b>MONO</b><small>交互设计　v3.0</small><nav><button id="mobile">会员端</button><button id="desktop">商家后台</button></nav><div class="actions"><button id="reset">重置</button><a target="_blank" rel="noopener" id="open">新窗口</a></div></header>
+<main><aside></aside><article><iframe title="MONO"></iframe></article></main>
+<script>
+const screens=[
+ ['today','已预约'],
+ ['empty','暂无预约'],
+ ['venues','场馆列表'],
+ ['venue','选择时段'],
+ ['confirm','预约支付'],
+ ['paid','预约成功'],
+ ['cancel','取消预约'],
+ ['pending','取消处理中'],
+ ['door','到店入场'],
+ ['session','训练中'],
+ ['warning','即将结束'],
+ ['overtime','已超时'],
+ ['bill','离场结算'],
+ ['cards','卡包'],
+ ['me','我的'],
+ ['login','登录']
+]
+const webPages=[['dashboard','运营概览'],['review-tasks','异常中心'],['reports/occupancy','在场热力图'],['orders','预约订单'],['settlements','结算'],['stores','门店'],['customers','会员'],['card-products','卡产品'],['devices','设备'],['merchant','设置']]
+const el=q=>document.querySelector(q)
+function show(){
+ const [mode,key]=location.hash.slice(1).split(':')
+ const web=mode==='web', list=web?webPages:screens
+ const current=list.find(s=>s[0]===key)||list[0]
+ document.body.classList.toggle('web',web)
+ el('#mobile').ariaCurrent=String(!web)
+ el('#desktop').ariaCurrent=String(web)
+ el('aside').replaceChildren()
+ list.forEach(([id,title],i)=>{
+   const button=document.createElement('button')
+   button.innerHTML=title+'<small>'+String(i+1).padStart(2,'0')+'</small>'
+   button.ariaCurrent=String(id===current[0])
+   button.onclick=()=>{location.hash=(web?'web':'mini')+':'+id}
+   el('aside').append(button)
+ })
+ const url=web?'/web/#'+current[0]:'/?screen='+current[0]
+ el('#open').href=url
+ const frame=el('iframe')
+ const next=frame.cloneNode()
+ next.src=url
+ frame.replaceWith(next)
+}
+el('#mobile').onclick=()=>location.hash='mini:today'
+el('#desktop').onclick=()=>location.hash='web:dashboard'
+el('#reset').onclick=show
+window.onhashchange=show
+if(location.protocol==='file:')location.replace('http://127.0.0.1:18736/studio/')
+else show()
+</script></html>

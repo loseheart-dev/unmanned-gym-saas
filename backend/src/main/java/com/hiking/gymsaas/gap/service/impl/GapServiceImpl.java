@@ -16,6 +16,9 @@ import com.hiking.gymsaas.gap.mapper.GapMapper;
 import com.hiking.gymsaas.gap.model.dto.GapRequests;
 import com.hiking.gymsaas.gap.model.vo.GapViews;
 import com.hiking.gymsaas.gap.service.GapRules;
+import com.hiking.gymsaas.gap.service.OccupancySamples;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import com.hiking.gymsaas.gap.service.GapService;
 import com.hiking.gymsaas.operation.service.AuditService;
 import com.hiking.gymsaas.store.model.entity.Store;
@@ -110,6 +113,7 @@ public class GapServiceImpl implements GapService {
     // ---------- 20.10 历史逐小时在场 ----------
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public GapViews.Occupancy occupancy(String date, String storeId, Integer startHour,
                                         Integer endHourExclusive, PageQuery query) {
         long merchantId = CurrentIdentity.merchantId();
@@ -126,7 +130,7 @@ public class GapServiceImpl implements GapService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         }
         LocalDateTime asOf = gaps.now();
-        LocalDate today = java.time.Instant.now().atZone(BEIJING).toLocalDate();
+        LocalDate today = asOf.atOffset(ZoneOffset.UTC).atZoneSameInstant(BEIJING).toLocalDate();
         if (day.isAfter(today)) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
 
         var page = query.toPage();
@@ -145,17 +149,10 @@ public class GapServiceImpl implements GapService {
         for (Map<String, Object> row : stores) {
             long sid = ((Number) row.get("id")).longValue();
             String name = String.valueOf(row.get("name"));
-            List<GapViews.OccupancyBucket> buckets = new ArrayList<>();
-            for (int hour = fromHour; hour < toHour; hour++) {
-                LocalDateTime bucketStart = GapRules.beijingHourStartUtc(day, hour);
-                LocalDateTime bucketEnd = bucketStart.plusHours(1);
-                // 覆盖必须来自已记录的健康证据；没有证据时保持 MISSING/FUTURE，禁止用当前人数回填
-                long evidence = gaps.healthEvents(merchantId, sid, bucketStart, bucketEnd);
-                int observed = evidence > 0 ? 12 : 0;
-                String coverage = GapRules.coverage(observed, bucketStart, asOf);
-                buckets.add(new GapViews.OccupancyBucket(GapRules.at(bucketStart), GapRules.at(bucketEnd),
-                        observed, 12, coverage, null, null));
-            }
+            var from = GapRules.beijingHourStartUtc(day, fromHour);
+            var to = from.plusHours(toHour - fromHour);
+            var buckets = OccupancySamples.hourly(from, toHour - fromHour, asOf,
+                    gaps.healthHistory(merchantId, sid, from, to), gaps.visitHistory(merchantId, sid, from, to));
             items.add(new GapViews.OccupancyStore(String.valueOf(sid), name, buckets));
         }
         return new GapViews.Occupancy(day.toString(), GapRules.TIMEZONE, 5, GapRules.at(asOf),

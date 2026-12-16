@@ -92,6 +92,9 @@ public interface VisitMapper extends BaseMapper<VisitSession> {
     @Update("UPDATE booking_order SET status = 'IN_USE' WHERE id = #{id} AND status = 'RESERVED'")
     int markOrderInUse(long id);
 
+    @Select("SELECT order_id FROM visit_order WHERE visit_id=#{visitId} ORDER BY used_from,id LIMIT 1 FOR UPDATE")
+    Long lockEntryOrderId(long visitId);
+
     @Select("SELECT order_id FROM visit_order WHERE visit_id=#{visitId} ORDER BY used_from,id")
     List<Long> usedOrderIds(long visitId);
 

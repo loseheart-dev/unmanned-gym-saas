@@ -1,0 +1,59 @@
+import {dateKey,hm,money,clock} from './time.mjs'
+
+export function range(start,end){
+  if(!start||!end)return '—'
+  return hm(start)+' – '+(dateKey(start)===dateKey(end)?'':'次日 ')+hm(end)
+}
+export function available(slot,now){
+  return slot.bookable!==false && slot.status==='OPEN' && slot.remaining>0 && Date.parse(slot.startAt)>now
+}
+export function timerState(end,now){
+  const delta=Date.parse(end)-now
+  if(!Number.isFinite(delta))return {title:'结束时间待确认',time:'—'}
+  return {title:delta<0?'已超时':'剩余时间',time:clock(Math.abs(delta)),urgent:delta<=600000,
+    hint:delta<0?'已超过预约时间，请及时离场并核对结算。':delta<=600000?'即将结束，请安排离场。超时将按分钟计费。':''}
+}
+export function cancellation(o){
+  if(o.status==='CANCEL_PENDING')return o.cancelStage==='REVOKE_PENDING'?'正在收回通行权限，退款或返卡尚未完成':'取消处理中，请稍后刷新查看结果'
+  if(o.status==='CANCELLED')return o.memberCardId?'已取消 · 可在卡包核对权益':'已取消 · 可在交易记录核对资金'
+  return o.reviewRequired?'商家复核中':''
+}
+export function benefit(o){
+  if(o.benefitType==='COUNT_CARD')return '次卡 · 1 次'
+  if(o.benefitType==='MONTH_CARD')return '月卡覆盖'
+  return money(o.baseAmountCent)
+}
+export function chargeLabel(b){
+  return ({FIXED_SLOT:'固定时段',ACTUAL_MINUTE_V1:'按实际分钟',MIXED:'混合计费'})[b.basePricingMode]||'按订单规则'
+}
+
+// basePaidCent 是扣除已退金额后的净额。连续预约按订单明细合计原始预付。
+export function prepayment(bill,order={}){
+  const charges=bill.baseOrderCharges
+  if(charges?.length&&charges.every(c=>Number.isSafeInteger(c.prepaidCent))){
+    return charges.reduce((sum,c)=>sum+c.prepaidCent,0)
+  }
+  if(bill.basePaidCent!=null)return bill.basePaidCent+(bill.baseRefundedCent??0)
+  return order.baseAmountCent
+}
+
+export function venueInfo(description){
+  const info={intro:'',facilities:[],equipment:[],guide:''}
+  for(const line of (description||'').split(/\r?\n/)){
+    const part=line.match(/^\s*(设施|器械|入场指引)[：:]\s*(.*)$/)
+    if(!part)info.intro+=(info.intro?'\n':'')+line
+    else if(part[1]==='入场指引')info.guide+=part[2]
+    else info[part[1]==='设施'?'facilities':'equipment'].push(...part[2].split(/[、,，]/).map(x=>x.trim()).filter(Boolean))
+  }
+  return info
+}
+
+export function extensionSlot(visit,slots,now,paused){
+  const end=Date.parse(visit.authorizedEndAt)
+  if(visit.status!=='IN_STORE'||!(end>now))return {reason:'已到离场时间，无法续时'}
+  if(paused)return {reason:'场馆暂停入场，暂不能续时'}
+  const slot=slots.find(s=>s.storeId===visit.storeId&&Date.parse(s.startAt)===end)
+  if(!slot)return {reason:'没有相连的下一时段'}
+  if(!available(slot,now))return {reason:slot.remaining===0?'下一时段已约满':'下一时段暂不可约'}
+  return {slot}
+}
