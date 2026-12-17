@@ -9,6 +9,7 @@ import {columnsFor} from './columns.js'
 import {label,show} from './labels'
 import Heatmap from './Heatmap.vue'
 import Field from './Field.vue'
+import Handoff from './Handoff.vue'
 import Actions from './Actions.vue'
 import Permissions from './Permissions.vue'
 import {changes} from './permissions.js'
@@ -49,7 +50,7 @@ let key,tag,previous
 const context=ref({})
 const base=p.split('/')[0]
 const detail=routes.find(o=>o.m==='get'&&o.p.startsWith(p+'/{')&&o.p.endsWith('}')&&allowed(o))
-const candidates=routes.filter(o=>allowed(o)&&!(o.p===p&&o.m===op.m)&&(
+const candidates=routes.filter(o=>!o.p.endsWith('/handoff')&&o.m!=='delete'&&allowed(o)&&!(o.p===p&&o.m===op.m)&&(
  (o.p===p&&o.m!=='get')||o.p.startsWith(p+'/video/')||
  (o.p.startsWith(p+'/')&&!o.p.slice(p.length+1).includes('/')&&!o.p.endsWith('}')&&
  !['merchant/credit','merchant/credit-events'].includes(o.p))))
@@ -262,6 +263,7 @@ async function submit(){
  <div v-if="isDetails" class="bar detail-actions">
   <Actions compact :links="links" @start="start"/>
   <template v-if="p==='review-tasks/{taskId}'">
+   <Handoff :task="record" @changed="load()"/>
    <el-button v-if="record.orderId&&allowed(route('orders/{orderId}'))" @click="open(route('orders/{orderId}'),{orderId:record.orderId})">关联订单</el-button>
    <el-button v-if="record.visitId&&allowed(route('visits/{visitId}'))" @click="open(route('visits/{visitId}'),{visitId:record.visitId})">到店记录</el-button>
   </template>

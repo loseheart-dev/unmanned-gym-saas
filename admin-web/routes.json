@@ -471,8 +471,7 @@
       }
     ],
     "fields": [],
-    "body": false,
-    "pending": true
+    "body": false
   },
   {
     "p": "staff/{staffId}/status",
@@ -4178,8 +4177,7 @@
         "children": []
       }
     ],
-    "body": true,
-    "pending": true
+    "body": true
   },
   {
     "p": "merchant/credit",
@@ -4197,8 +4195,7 @@
       }
     ],
     "fields": [],
-    "body": false,
-    "pending": true
+    "body": false
   },
   {
     "p": "merchant/credit-events",
@@ -4244,8 +4241,7 @@
       }
     ],
     "fields": [],
-    "body": false,
-    "pending": true
+    "body": false
   },
   {
     "p": "merchant/status",
@@ -5298,6 +5294,51 @@
         "d": "资源归属须校验；业务数据字段"
       }
     ],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reports/insights",
+    "m": "get",
+    "title": "经营分析",
+    "access": "REPORT_READ",
+    "params": [],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "team",
+    "m": "get",
+    "title": "岗位与门店",
+    "access": "ADMIN",
+    "params": [],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "reconciliation",
+    "m": "get",
+    "title": "财务对账",
+    "access": "FINANCE_READ",
+    "params": [],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "support",
+    "m": "get",
+    "title": "会员服务",
+    "access": "REVIEW_READ",
+    "params": [],
+    "fields": [],
+    "body": false
+  },
+  {
+    "p": "messages",
+    "m": "get",
+    "title": "通知管理",
+    "access": "REVIEW_READ",
+    "params": [],
     "fields": [],
     "body": false
   }

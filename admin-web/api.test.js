@@ -8,9 +8,9 @@ globalThis.fetch=async (url,options)=>{
  request={url,...options}
  return Response.json({code:'OK',data:{id}},{headers:{etag:'"v2"'}})
 }
-test('104 个已映射操作均可构造请求，路径参数完整',async()=>{
+test('113 个已映射操作均可构造请求，路径参数完整',async()=>{
  const active=routes.filter(o=>!o.pending)
- assert.equal(active.length,104)
+ assert.equal(active.length,113)
  for(const op of active){
   const values=Object.fromEntries(op.params.filter(f=>f.in==='path').map(f=>[f.name,id]))
   if(op.fields.some(f=>f.name==='file'))values.file=new Blob(['test'])
@@ -119,7 +119,8 @@ test('运营授权与员工接口一致，运营人员即使拥有全部业务�
  assert.equal(canAccess(reader,route('devices')),true)
  assert.equal(canAccess(reader,route('devices/{deviceId}/status-refresh','post')),false)
  assert.equal(canAccess(reader,route('me')),true)
- assert.equal(canAccess({role:'ADMIN'},route('staff/{staffId}','delete')),false)
+ assert.equal(canAccess(operator,route('staff/{staffId}','delete')),false)
+ assert.equal(canAccess({role:'ADMIN'},route('staff/{staffId}','delete')),true)
 })
 test('管理员空权限数组代表全部权限，切换角色时正确核对收回和新增项',()=>{
  const admin={role:'ADMIN',permissions:[]}
@@ -144,4 +145,16 @@ test('设备详情保留零电量与布尔值，隐藏无关操作和内部字�
   assert.equal(applicable({p:path+'/'+suffix},row),false)
  }
  assert.equal(applicable({p:path+'/open-requests'},{...row,direction:'ENTRY'}),true)
+})
+
+test('登录失败显示对应提示，不展示请求编号或触发会话过期',async t=>{
+ const op=route('auth/login','post')
+ const login=()=>call(op,{username:'test',password:'invalid'})
+ const mock=t.mock.method(globalThis,'fetch')
+ for(const [status,message] of [[401,'账号或密码错误，请重新输入'],[403,'此账号暂时无法登录，请联系管理员'],[429,'登录尝试过于频繁，请稍后再试'],[503,'登录服务暂时不可用，请稍后重试']]){
+  mock.mock.mockImplementation(async()=>Response.json({message:'请先登录',requestId:'internal-id'},{status}))
+  await assert.rejects(login,{message})
+ }
+ mock.mock.mockImplementation(async()=>{throw new TypeError('Failed to fetch')})
+ await assert.rejects(login,{message:'无法连接登录服务，请检查网络后重试'})
 })
