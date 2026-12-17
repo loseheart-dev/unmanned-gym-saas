@@ -47,6 +47,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class DeviceAdminServiceImpl implements DeviceAdminService {
+    private final com.hiking.gymsaas.common.security.DevAccess dev;
     private final DeviceAdminMapper admin;
     private final DeviceEntityMapper devices;
     private final DeviceOperationEntityMapper operations;
@@ -59,11 +60,12 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
     private final IdempotencyService idempotency;
     private final ObjectMapper json;
 
-    public DeviceAdminServiceImpl(DeviceAdminMapper admin, DeviceEntityMapper devices,
+    public DeviceAdminServiceImpl(com.hiking.gymsaas.common.security.DevAccess dev, DeviceAdminMapper admin, DeviceEntityMapper devices,
                                   DeviceOperationEntityMapper operations, DeviceEventEntityMapper events,
                                   DevicePersonEntityMapper persons, CredentialEntityMapper credentials,
                                   DeviceOperationMapper operationWriter, AccessMapper access,
                                   BookingOrderMapper orders, IdempotencyService idempotency, ObjectMapper json) {
+        this.dev = dev;
         this.admin = admin;
         this.devices = devices;
         this.operations = operations;
@@ -106,6 +108,7 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
     public IdempotencyService.Outcome<DeviceAdminViews.Device> create(DeviceAdminRequests.Create input,
                                                                        String key) {
         long merchantId = CurrentIdentity.merchantId();
+        if ("MOCK".equals(input.provider()) && !dev.studio()) throw new BusinessException(ErrorCode.FORBIDDEN);
         long storeId = Ids.parse(input.storeId());
         return idempotency.execute("createDevice", "POST", "/api/v1/admin/devices", key, input,
                 DeviceAdminViews.Device.class, () -> {
@@ -573,7 +576,7 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
                 device.getName(), device.getDeviceType(), device.getDirection(), device.getProvider(),
                 device.getModel(), device.getStatus(), device.getOnlineStatus(), device.getBatteryPercent(),
                 at(device.getObservedAt()), device.getScanCode(), device.getCapabilities(),
-                DeviceAdminRules.etag(device));
+                DeviceAdminRules.etag(device), "EZVIZ".equals(device.getProvider()) ? device.getProviderAccountRef() : null);
     }
 
     private DeviceAdminViews.Operation operationView(DeviceOperation operation) {

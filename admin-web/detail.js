@@ -13,13 +13,26 @@ export const drawerTitle=op=>op?(titles[op.p]||op.title):'记录详情'
 const captions={
  '修改设备展示配置':'编辑设备','启停设备登记':'启停设备','主动刷新设备观察状态':'更新状态',
  '商家为有效订单申请开门':'申请开门','申请短期实时预览授权':'实时预览','申请指定消费时段回放授权':'录像回放',
- '调整员工角色权限':'调整权限','启停员工账号':'启停账号','重置员工密码':'重置密码',
- '商家处理故障取消':'故障取消','商家退还预约费':'退还预约费','后台人工取消预约':'人工取消',
+ '调整员工角色权限':'独立授权','启停员工账号':'启停账号','重置员工密码':'重置密码',
+ '商家处理故障取消':'故障取消','商家退还预约费':'退还预约费','后台人工取消预约':'普通取消',
  '冻结持有卡的新预约权益':'冻结预约','解除持有卡人工冻结':'解除冻结','提交结论并关闭待办':'提交结论',
  '设置或解除商家黑名单':'管理黑名单','提前解除信用预约限制':'解除预约限制'
 }
 export const caption=op=>op.m==='get'?drawerTitle(op):captions[op.title]||op.title
 export function applicable(op,row){
+ if(op.p==='reports/daily/refresh')return false
+ if(op.p.startsWith('orders/{orderId}/')){
+  if(op.p.endsWith('/refunds'))return row?.benefitType==='TIME_FEE'&&row.refundableCent>0&&['IN_USE','FINISHED','CANCELLED','NO_SHOW'].includes(row.status)
+  if(op.p.endsWith('cancellation'))return ['PENDING_PAYMENT','RESERVED'].includes(row?.status)
+ }
+ if(op.p.startsWith('member-cards/{cardId}/')){
+  if(op.p.endsWith('/freeze'))return row?.status==='ACTIVE'
+  if(op.p.endsWith('/unfreeze'))return row?.status==='FROZEN'
+  if(op.p.endsWith('/refund-decision'))return row?.status==='REFUND_PENDING'
+  if(op.p.endsWith('/count-compensation'))return row?.cardType==='COUNT_CARD'&&['ACTIVE','FROZEN'].includes(row.status)&&row.remainingCount!=null&&row.remainingCount<row.totalCount
+ }
+ if(op.p.endsWith('/retry'))return row?.retryAllowed===true
+ if(op.p==='device-operations/{operationId}/reconciliation')return ['UNKNOWN','FAILED'].includes(row?.status)
  if(op.p.startsWith('review-tasks/{taskId}/')){
   if(row?.status==='RESOLVED')return false
   if(op.p.endsWith('/processing'))return row?.status==='OPEN'
@@ -28,7 +41,7 @@ export function applicable(op,row){
  if(!op.p.startsWith('devices/{deviceId}/'))return true
  const access=['ACCESS','LOCK'].includes(row?.deviceType)
  if(/\/(scan-code-rotation|open-requests)$/.test(op.p))return access&&row.direction==='ENTRY'
- if(/\/video\/|\/recording-segments$/.test(op.p))return row?.deviceType==='CAMERA'
+ if(/\/video\/|\/recording-segments$/.test(op.p))return false
  if(op.p.endsWith('/persons'))return access
  return true
 }
@@ -46,7 +59,7 @@ const highlights={
 const groups=[
  ['设备资料',['storeId','deviceType','direction','model','provider','channelNo','status']],
  ['门店资料',['address','is24h','openTime','closeTime','endsNextDay','admissionPaused','pauseReason','description','images','latitude','longitude']],
- ['预约时段',['storeName','storeId','startAt','endAt','capacityHeld','confirmedAt','payDeadline','paymentMode']],
+ ['预约时段',['storeName','storeId','startAt','endAt','capacityHeld','confirmedAt','payDeadline','paymentChannel','refundableCent']],
  ['使用记录',['entryAt','exitAt','entrySource','exitSource','authorizedEndAt','reviewRequired','baseBilledMinutes','basePricingMode','baseQuoteAt']],
  ['费用明细',['basePaidCent','baseRefundedCent','baseRefundStatus','overtimeMinutes','overtimePriceCent','overtimeCapCent','overtimeAmountCent','adjustmentCent','totalDueCent','paidCent','refundDueCent']],
  ['处理记录',['reason','cancelReason','resolution','resolvedBy','resolvedAt','cancelStage','cancelRequestedAt','cancelledAt','errorMessage']],
@@ -59,7 +72,8 @@ export function layout(path,row){
  const kind=path.endsWith('/settlement')?'settlements':path.replace(/\/\{[^}]+\}$/,'')
  const keys=new Set(Object.keys(row).filter(k=>hasLabel(k)&&!privateKeys.includes(k)&&!/password/i.test(k)&&present(row[k])))
  if(row.storeName)keys.delete('storeId')
- if(row.provider==='MOCK')keys.delete('provider')
+ keys.delete('paymentMode')
+ if(row.cardType==='MONTH_CARD')for(const k of ['remainingCount','totalCount'])keys.delete(k)
  if(row.is24h)for(const k of ['openTime','closeTime','endsNextDay'])keys.delete(k)
  if(row.updatedAt===row.createdAt)keys.delete('updatedAt')
  if(row.cancelStage==='NONE')keys.delete('cancelStage')
@@ -67,7 +81,7 @@ export function layout(path,row){
  const take=items=>items.filter(k=>keys.delete(k))
  const title=takeFirst(['name','nickname','username','category','eventType','orderNo','visitNo','paymentNo','operationNo','purchaseNo','settlementNo','productName','date'])
  function takeFirst(items){return items.find(k=>keys.delete(k))}
- const badges=take(['onlineStatus','status','processingStatus','role'])
+ const badges=take(['provider','onlineStatus','status','processingStatus','role'])
  const metrics=take(highlights[kind]||[])
  const notes=take(['evidenceSummary','summary','resolution','reason','errorMessage','blockReason','pauseReason'])
    .filter(k=>k!=='summary'||(!row.evidenceSummary&&row.summary!==row[title]))

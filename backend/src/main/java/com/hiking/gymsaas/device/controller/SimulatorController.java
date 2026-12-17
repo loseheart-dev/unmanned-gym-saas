@@ -61,6 +61,13 @@ public class SimulatorController {
         return ApiResponse.ok(gateway.status(store,device));
     }
 
+    @PostMapping("/admin/studio/{store}/devices/{device}/passes/{pass}/revoke")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<?> revoke(@PathVariable long store,@PathVariable long device,@PathVariable long pass) {
+        gateway.revoke(store,device,pass);
+        return ApiResponse.ok(true);
+    }
+
     public record Input(String event, String code) {}
 
     @PostMapping("/admin/studio/{store}/devices/{device}")

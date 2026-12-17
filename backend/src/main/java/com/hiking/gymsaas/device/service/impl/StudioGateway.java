@@ -33,6 +33,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(name="app.studio.protocol",havingValue="true")
 @RequiredArgsConstructor
 public class StudioGateway implements DeviceGateway {
+    private final com.hiking.gymsaas.common.security.DevAccess dev;
+    private final com.hiking.gymsaas.operation.service.AuditService audit;
     private final StudioProtocol protocol;
     private final AccessMapper access;
     private final JdbcTemplate db;
@@ -226,6 +228,7 @@ public class StudioGateway implements DeviceGateway {
             var order=access.orderForRead(op.getOrderId());
             var now=access.lockedNow();
             boolean allowed=online && "PENDING".equals(op.getStatus()) && now.isBefore(op.getAcceptedAt().plusMinutes(2))
+                    && com.hiking.gymsaas.device.service.DeviceRules.openWindow(now,order.getStartAt(),order.getEndAt())
                     && "RESERVED".equals(order.getStatus()) && "OPEN".equals(access.store(order.getStoreId()).getStatus())
                     && !Boolean.TRUE.equals(access.store(order.getStoreId()).getAdmissionPaused())
                     && "ACTIVE".equals(access.merchant(order.getMerchantId()).getStatus())
@@ -303,6 +306,8 @@ public class StudioGateway implements DeviceGateway {
     }
 
     private Device gate(long store,long id) {
+        if (!dev.studio()) throw new BusinessException(ErrorCode.NOT_FOUND);
+        com.hiking.gymsaas.common.security.StoreScope.check(store);
         var d=access.device(id);
         if (d==null || d.getMerchantId()!=CurrentIdentity.merchantId() || d.getStoreId()!=store
                 || !"MOCK".equals(d.getProvider()) || !"ACTIVE".equals(d.getStatus()) || !"ENTRY".equals(d.getDirection()))
@@ -322,7 +327,38 @@ public class StudioGateway implements DeviceGateway {
         data.put("online", "ONLINE".equals(d.getOnlineStatus()));
         data.put("battery", d.getBatteryPercent());
         data.put("lock", "LOCK".equals(d.getDeviceType()));
+        data.put("passes",db.queryForList("""
+            SELECT p.id,p.state,o.order_no "orderNo",to_char(o.start_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validFrom",
+                   to_char(o.end_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validTo"
+            FROM simulator_pass p JOIN booking_order o ON o.id=p.order_id
+            WHERE p.device_id=? AND o.store_id=? AND o.merchant_id=? AND o.status='RESERVED'
+              AND p.used_at IS NULL AND o.end_at>LOCALTIMESTAMP(3)
+            ORDER BY o.start_at,p.id
+            """,id,store,CurrentIdentity.merchantId()));
         return data;
+    }
+
+    @Transactional
+    public void revoke(long store,long device,long pass) {
+        gate(store,device);
+        long merchant=CurrentIdentity.merchantId();
+        var owner=db.queryForList("""
+            SELECT o.user_id FROM simulator_pass p JOIN booking_order o ON o.id=p.order_id
+            WHERE p.id=? AND p.device_id=? AND o.merchant_id=? AND o.store_id=?
+            """,Long.class,pass,device,merchant,store);
+        if (owner.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
+        access.lockCustomer(owner.getFirst());
+        // 在设备回执到达前也阻止该订单从这把锁扫码。其他订单可能共享同一个通行时间窗。
+        if (db.update("""
+            WITH revoked AS (
+              UPDATE simulator_pass p SET state='REMOVING' FROM booking_order o
+              WHERE p.id=? AND p.device_id=? AND p.order_id=o.id AND o.status='RESERVED'
+                AND p.state IN ('QUEUED','ISSUED','ACTIVE') AND p.used_at IS NULL AND o.end_at>LOCALTIMESTAMP(3)
+              RETURNING p.id,p.device_id)
+            INSERT INTO simulator_delivery(device_id,kind,reference_id,dedup_key)
+            SELECT device_id,'REVOKE',id,'ADMIN_REVOKE:'||id FROM revoked
+            """,pass,device)!=1) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        audit.append(merchant,"STUDIO_PASS_REVOKED","DEVICE",device,"撤销模拟门锁通行权限",Map.of("passId",pass));
     }
 
     @Transactional
@@ -384,6 +420,10 @@ public class StudioGateway implements DeviceGateway {
               AND p.device_id=COALESCE(?::bigint,p.device_id) AND o.id=COALESCE(?::bigint,o.id)
               AND o.user_id=COALESCE(?::bigint,o.user_id) ORDER BY p.id
             """,Long.class,device,order,user);
+    }
+
+    public boolean hasPassword(long order, long user) {
+        return !validPasses(null,order,user).isEmpty();
     }
 
     public Map<String,?> password(long order) {

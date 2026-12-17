@@ -3,7 +3,7 @@ import {dateKey} from './time.mjs'
 export function cardState(c,now){
   if(c.status!=='ACTIVE')return c.status
   if(c.isExpired||Date.parse(c.validTo)<=now)return 'EXPIRED'
-  if(c.remainingCount===0)return 'EMPTY'
+  if(c.cardType!=='MONTH_CARD'&&c.remainingCount===0)return 'EMPTY'
   if(Date.parse(c.validFrom)>now)return 'UPCOMING'
   return 'ACTIVE'
 }

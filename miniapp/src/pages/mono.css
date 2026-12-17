@@ -135,3 +135,7 @@ input{border:1px solid var(--edge)}
 .bell{position:relative;display:flex;align-items:center;min-height:72rpx;padding-left:12rpx}
 .unread{display:inline-block;width:14rpx;height:14rpx;border-radius:50%;background:#ff7147;margin-right:10rpx}
 .bell .unread{position:absolute;right:-10rpx;top:12rpx}
+
+.scan-gate{display:flex;align-items:center;justify-content:center;gap:12rpx}
+.door-success{animation:door-receipt .65s ease-out both}
+@keyframes door-receipt{from{transform:scale(.86);opacity:.35}60%{transform:scale(1.06);box-shadow:0 0 0 24rpx rgba(95,227,154,.12)}to{transform:scale(1);opacity:1}}

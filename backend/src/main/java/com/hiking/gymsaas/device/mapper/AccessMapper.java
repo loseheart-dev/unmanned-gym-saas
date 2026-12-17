@@ -44,6 +44,9 @@ public interface AccessMapper {
           AND c.observed_status='ACTIVE' AND c.observed_generation=c.generation
           AND w.valid_from<=#{at} AND w.valid_to>#{at}
           AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT))
+          AND NOT EXISTS (SELECT 1 FROM simulator_pass sp JOIN simulator_delivery sd
+            ON sd.device_id=sp.device_id AND sd.reference_id=sp.id AND sd.kind='REVOKE'
+            WHERE sp.device_id=c.device_id AND sp.order_id=#{orderId} AND sd.dedup_key=concat('ADMIN_REVOKE:',sp.id))
         ORDER BY c.id LIMIT 1 FOR SHARE
         """)
     AccessCredential activeGrant(long store,long user,long orderId,Long device,java.time.LocalDateTime at);
@@ -95,7 +98,7 @@ public interface AccessMapper {
             + "FROM booking_order WHERE id = #{orderId}")
     BookingOrder orderForRead(long orderId);
     /** 同门店已支付有效订单，用于连续通行窗口（Q040/Q041）。 */
-    @Select("SELECT id, start_at, end_at FROM booking_order WHERE user_id = #{userId} AND store_id = #{storeId} "
+    @Select("SELECT id, merchant_id, user_id, status, start_at, end_at FROM booking_order WHERE user_id = #{userId} AND store_id = #{storeId} "
             + "AND status IN ('RESERVED','IN_USE') AND capacity_held = TRUE ORDER BY start_at, id")
     List<BookingOrder> activePaidOrders(@Param("userId") long userId, @Param("storeId") long storeId);
 

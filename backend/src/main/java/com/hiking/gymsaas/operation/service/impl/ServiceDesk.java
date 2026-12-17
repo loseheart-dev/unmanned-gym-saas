@@ -38,6 +38,41 @@ public class ServiceDesk {
                 : db.queryForList("SELECT id,merchant_id \"merchantId\",name,service_phone phone FROM store WHERE status='OPEN' ORDER BY id");
     }
 
+    // 历史反馈允许关联已关闭的原门店，普通求助仍只列出营业门店。
+    public List<Map<String,Object>> memberStores(Long order, Long visit) {
+        if (order == null && visit == null) return stores(false);
+        long user = CurrentIdentity.customer().id();
+        return db.queryForList("""
+            SELECT s.id,s.merchant_id "merchantId",s.name,s.service_phone phone,s.status FROM store s
+            WHERE s.status IN ('OPEN','CLOSED')
+            AND (?::bigint IS NULL OR EXISTS (SELECT 1 FROM booking_order o
+                WHERE o.id=? AND o.user_id=? AND o.store_id=s.id AND o.merchant_id=s.merchant_id))
+            AND (?::bigint IS NULL OR EXISTS (SELECT 1 FROM visit_session v
+                WHERE v.id=? AND v.user_id=? AND v.store_id=s.id AND v.merchant_id=s.merchant_id))
+            """,order,order,user,visit,visit,user);
+    }
+
+    public List<Map<String,Object>> payments(Long payment, Long visit, Long card, int page) {
+        if (page < 1) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        return db.queryForList("""
+            SELECT p.id,p.payment_no "paymentNo",p.merchant_id "merchantId",p.kind,p.channel,
+                   p.amount_cent "amountCent",to_char(p.completed_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "completedAt",p.member_card_id "memberCardId",
+                   p.order_id "orderId",p.visit_id "visitId",COALESCE(o.store_id,v.store_id) "storeId",
+                   s.name "storeName",m.name "merchantName"
+            FROM payment_record p JOIN merchant m ON m.id=p.merchant_id
+            LEFT JOIN booking_order o ON o.id=p.order_id AND o.user_id=p.user_id AND o.merchant_id=p.merchant_id
+            LEFT JOIN visit_session v ON v.id=p.visit_id AND v.user_id=p.user_id AND v.merchant_id=p.merchant_id
+            LEFT JOIN store s ON s.id=COALESCE(o.store_id,v.store_id) AND s.merchant_id=p.merchant_id
+            WHERE p.user_id=? AND p.status='SUCCEEDED' AND p.amount_cent>0
+            AND (o.id IS NOT NULL OR v.id IS NOT NULL OR p.member_card_id IS NOT NULL)
+            AND (?::bigint IS NULL OR p.id=?) AND (?::bigint IS NULL OR p.member_card_id=?)
+            AND (?::bigint IS NULL OR v.id=? OR EXISTS (SELECT 1 FROM visit_order vo JOIN visit_session vs ON vs.id=vo.visit_id
+                WHERE vo.visit_id=? AND vo.order_id=o.id AND vo.voided_at IS NULL AND vs.user_id=p.user_id
+                  AND vs.store_id=o.store_id AND vs.merchant_id=p.merchant_id))
+            ORDER BY p.completed_at DESC,p.id DESC LIMIT 50 OFFSET ?
+            """,CurrentIdentity.customer().id(),payment,payment,card,card,visit,visit,visit,(page-1L)*50);
+    }
+
     public Result contact(long id,Contact input,String key) {
         return requests.execute("storeContact","PUT","/api/v1/admin/support/stores/"+id,key,input,Result.class,()->{
             StoreScope.check(id);
@@ -79,17 +114,26 @@ public class ServiceDesk {
         long user=CurrentIdentity.customer().id(), store=t.storeId();
         byte[] image=photo(t.photo());
         return requests.execute("createServiceCase","POST","/api/v1/app/support",key,t,Result.class,()->{
-            long m=(long)one("SELECT merchant_id FROM store WHERE id=? AND status<>'DISABLED'",store).get("merchant_id");
+            var target=one("SELECT merchant_id,status FROM store WHERE id=? AND status IN ('OPEN','CLOSED')",store);
+            long m=(long)target.get("merchant_id");
+            if ("APPEAL".equals(t.category()) && t.paymentId()==null)
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
             booking.lockCustomerUser(user);
             booking.ensureMerchantCustomer(m,user);
             Long order=t.orderId(), visit=t.visitId();
             if (t.paymentId()!=null) {
-                var bill=one("SELECT order_id,visit_id FROM payment_record WHERE id=? AND user_id=? AND merchant_id=?",t.paymentId(),user,m);
+                var bill=one("""
+                    SELECT order_id,visit_id FROM payment_record WHERE id=? AND user_id=? AND merchant_id=?
+                    AND status='SUCCEEDED' AND amount_cent>0
+                    AND (order_id IS NOT NULL OR visit_id IS NOT NULL OR member_card_id IS NOT NULL)
+                    """,t.paymentId(),user,m);
+                if ((order!=null && !order.equals(bill.get("order_id"))) || (visit!=null && !visit.equals(bill.get("visit_id"))))
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR);
                 order=(Long)bill.get("order_id");
                 visit=(Long)bill.get("visit_id");
             }
-            if ("APPEAL".equals(t.category()) && t.paymentId()==null && visit==null && order==null)
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            if ("CLOSED".equals(target.get("status")) && ("SOS".equals(t.category()) || (visit==null && order==null)))
+                throw new BusinessException(ErrorCode.NOT_FOUND);
             if (visit!=null) {
                 var v=one("SELECT (SELECT order_id FROM visit_order WHERE visit_id=v.id AND voided_at IS NULL ORDER BY used_from DESC,id DESC LIMIT 1) used_order FROM visit_session v WHERE id=? AND merchant_id=? AND store_id=? AND user_id=?",visit,m,store,user);
                 if (order==null) order=(Long)v.get("used_order");

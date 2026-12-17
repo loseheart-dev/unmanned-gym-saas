@@ -1,23 +1,20 @@
 <script setup>
 import {support} from '../support.mjs'
 function appeal(x){
- const context={storeId:x.storeId,merchantId:x.merchantId}
- if(x.kind==='VISIT')context.visitId=x.id
- else context.paymentId=x.id
+ const context=x.kind==='VISIT'?{visitId:x.id}:x.kind==='CARD_PURCHASE'?{memberCardId:x.id}:{paymentId:x.id}
  support('APPEAL',context)
 }
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { request, demo, token, uploadFace } from '../api'
+import { request, token } from '../api'
 import { dateKey, money, stamp } from '../time.mjs'
-import { collect, summarize, kinds } from '../history.mjs'
+import { collect, summarize, kinds, paymentLabel } from '../history.mjs'
 
-const hasActive=computed(()=>items.value.some(x=>x.status==='ACTIVE'))
-const titles={history:'消费账单',relations:'商家与信用',credit:'信用记录',faces:'人脸通行',policy:'人脸授权',face:'授权详情',versions:'结算修订',payment:'收退款详情',product:'会员卡介绍'}
+const titles={history:'消费账单',relations:'商家与信用',credit:'信用记录',faces:'历史授权',face:'授权详情',versions:'结算修订',payment:'收退款详情',product:'会员卡介绍'}
 const states={ACTIVE:'已生效',PENDING:'处理中',SUCCEEDED:'已成功',FAILED:'失败',DELETED:'已删除',DELETE_PENDING:'删除中',REVOKING:'撤销中',EXPIRED:'已过期',REVOKED:'已撤销',ON_SALE:'在售'}
 const page=ref(''), id=ref(''), merchant=ref(''), month=ref(dateKey().slice(0,7))
-const items=ref([]), data=ref({}), shops=ref([]), busy=ref(false), error=ref(''), accepted=ref(false)
+const items=ref([]), data=ref({}), shops=ref([]), busy=ref(false), error=ref('')
 const totals=computed(()=>summarize(items.value))
 const names=computed(()=>['全部商家',...shops.value.map(x=>x.merchantName)])
 const selected=computed(()=>shops.value.find(x=>x.merchantId===merchant.value)?.merchantName||'全部商家')
@@ -39,15 +36,9 @@ async function run(fn){
 async function refresh(){
   const p=page.value, key=encodeURIComponent(id.value)
   items.value=[]
-  accepted.value=false
-  if(['history','faces','relations'].includes(p)){
+  if(p==='faces') items.value=await list('/face-profiles')
+  if(['history','relations'].includes(p)){
     shops.value=await list('/merchant-relations')
-    if(p==='faces'){
-      for(const s of await list('/stores')){
-        if(!shops.value.some(m=>m.merchantId===s.merchantId)) shops.value.push(s)
-      }
-      items.value=await list('/face-profiles')
-    }
     if(p==='history'){
       const history=await list('/me/billing-history?month='+month.value+(merchant.value?'&merchantId='+merchant.value:''))
       items.value=history.map(x=>({...x,key:x.kind+'-'+x.id}))
@@ -60,10 +51,6 @@ async function refresh(){
   if(p==='versions') items.value=await list('/visits/'+key+'/settlement/revisions')
   if(p==='payment') data.value=await request('/payments/'+key)
   if(p==='product') data.value=await request('/merchants/'+merchant.value+'/card-products/'+key)
-  if(p==='policy'){
-    data.value=await request('/merchants/'+key+'/face-consent')
-    items.value=await list('/face-profiles?merchantId='+key)
-  }
   if(p==='face') data.value=await request('/face-profiles/'+key)
 }
 function filter(field,e){
@@ -72,25 +59,9 @@ function filter(field,e){
   else merchant.value=shops.value[Number(e.detail.value)-1]?.merchantId||''
   run(refresh)
 }
-function enroll(){
-  run(async()=>{
-    if(!data.value.available||!accepted.value) return
-    if(!await confirm('确认授权',demo?'仅记录授权选择，不拍摄或保存照片。':'将拍摄并上传一张照片用于该商家的人脸通行。')) return
-    let file=''
-    if(!demo){
-      const photo=await uni.chooseMedia({count:1,mediaType:['image'],sourceType:['camera'],sizeType:['compressed']})
-      const f=photo.tempFiles[0]
-      if(f.size>2097152) throw Error('照片超过 2 MB，请重新拍摄')
-      file=f.tempFilePath
-    }
-    await uploadFace(id.value,data.value.consentVersion,file)
-    await refresh()
-    uni.showToast({title:'已提交'})
-  })
-}
 function remove(){
   run(async()=>{
-    if(!await confirm('撤销并删除','撤销该商家的人脸通行授权后，可继续使用扫码入场。')) return
+    if(!await confirm('撤销并删除','将撤销该商家的历史授权并申请删除人脸数据。','撤销并删除')) return
     data.value=await request('/face-profiles/'+id.value,{},'DELETE')
     uni.showToast({title:'已提交'})
   })
@@ -102,12 +73,12 @@ function choose(){
   uni.navigateBack()
 }
 onLoad(q=>{
-  page.value=q.p
+  page.value=q.p==='policy'?'faces':q.p
   id.value=q.id||''
   merchant.value=q.merchant||''
-  uni.setNavigationBarTitle({title:titles[q.p]})
+  uni.setNavigationBarTitle({title:titles[page.value]})
 })
-onShow(()=>{if(page.value) run(refresh)})
+onShow(()=>{if(page.value)run(refresh)})
 onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
 </script>
 
@@ -121,23 +92,22 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
       <picker :range="names" @change="filter('merchant',$event)">{{selected}} ▾</picker>
     </view>
     <view class="rule"/>
-    <view class="cap">本月净支出</view>
+    <view class="cap">本月模拟净支出</view>
     <view class="big">{{money(totals.net)}}</view>
     <view class="sub">到店 {{totals.visits}} 次　·　卡次数变动 {{totals.count}}</view>
     <view class="row" v-for="x in items" :key="x.key">
       <view>{{kinds[x.kind]||'交易'}} {{x.storeName||''}}<view class="muted">{{stamp(x.occurredAt)}}</view></view>
-      <text class="signal" v-if="['VISIT','BOOKING_MOVEMENT','CARD_REFUND'].includes(x.kind)" @tap="appeal(x)">申诉</text>
-      <text>{{x.kind==='CARD_USE' ?x.countDelta+' 次':money(x.netCent)}}</text>
+      <text class="signal" v-if="['VISIT','BOOKING_MOVEMENT','CARD_PURCHASE','CARD_REFUND'].includes(x.kind)" @tap="appeal(x)">申诉</text>
+      <text>{{x.kind==='CARD_USE' ?(x.countDelta?x.countDelta+' 次':'权益变动'):money(x.netCent)}}</text>
     </view>
   </template>
-  <template v-if="page==='relations'||page==='faces'">
-    <view class="title">{{page==='faces'?'选择商家':'我的商家'}}</view>
-    <view v-for="s in shops" :key="s.merchantId" class="row" @tap="open(page==='faces'?'policy':'credit',s.merchantId)">
-      <view>{{s.merchantName}}<view class="muted" v-if="page==='relations'">{{s.blocked?'已限制':'信用 '+s.creditScore+' 分'}} · 待缴 {{money(s.outstandingCent)}}</view></view>
+  <template v-if="page==='relations'">
+    <view class="title">我的商家</view>
+    <view v-for="s in shops" :key="s.merchantId" class="row" @tap="open('credit',s.merchantId)">
+      <view>{{s.merchantName}}<view class="muted">{{s.blocked?'已限制':'信用 '+s.creditScore+' 分'}} · 待缴 {{money(s.outstandingCent)}}</view></view>
       <text>›</text>
     </view>
     <view v-if="!shops.length&&!busy" class="empty">暂无关联商家</view>
-    <view v-if="page==='faces'" class="title">我的授权</view>
   </template>
   <template v-if="page==='credit'">
     <view class="cap">{{data.merchantName}} · 信用分</view>
@@ -151,19 +121,7 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
       <text>{{x.scoreDelta>0?'+':''}}{{x.scoreDelta}}</text>
     </view>
   </template>
-  <template v-if="page==='policy'&&data.consentVersion">
-    <view class="title">{{data.purpose}}</view>
-    <view class="sub">授权版本 {{data.consentVersion}}</view>
-    <view class="row">保留期限 <text>{{data.retentionDays?data.retentionDays+' 天':'商家未提供'}}</text></view>
-    <view class="row">替代方式 <text>扫码入场</text></view>
-    <view class="sub">可在授权详情中撤销授权并申请删除。拒绝授权仍可扫码入场。</view>
-    <view v-if="!data.available" class="warning">该商家暂未开放人脸录入</view>
-    <template v-else-if="!hasActive">
-      <view class="row" @tap="accepted=!accepted">{{accepted?'◉':'○'}} 我同意上述用途与保存期限</view>
-      <button :disabled="!accepted||busy" @tap="enroll">{{demo?'确认授权（不拍照）':'拍摄并提交'}}</button>
-    </template>
-  </template>
-  <template v-if="page==='faces'||page==='policy'">
+  <template v-if="page==='faces'">
     <view class="row" v-for="x in items" :key="x.id" @tap="open('face',x.id)">
       <view>商家 {{x.merchantId}} · {{states[x.status]||x.status}}<view class="muted">{{stamp(x.consentAt)}}</view></view> ›
     </view>
@@ -188,9 +146,9 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
   <template v-if="page==='payment'&&data.id">
     <view class="cap">{{data.kind==='REFUND'?'退款':'支付'}} · {{states[data.status]||data.status}}</view>
     <view class="hero">{{money(data.amountCent)}}</view>
-    <view class="row">渠道 {{data.channel==='WALLET'?'钱包':data.channel==='MOCK'?'免扣款':data.channel}}</view>
+    <view class="row">渠道 {{paymentLabel(data.channel)}}</view>
     <view class="row">完成时间 {{stamp(data.completedAt)}}</view>
-    <view class="row" @tap="support('APPEAL',{paymentId:data.id,merchantId:data.merchantId})">费用申诉 <text>›</text></view>
+    <view v-if="data.status==='SUCCEEDED'&&data.amountCent>0" class="row" @tap="support('APPEAL',{paymentId:data.id})">费用申诉 <text>›</text></view>
     <view class="block">流水号<view class="sub">{{data.paymentNo}}</view></view>
     <view v-if="data.orderId" class="row">预约编号 {{data.orderId}}</view>
     <view v-if="data.memberCardId" class="row">会员卡编号 {{data.memberCardId}}</view>
@@ -200,7 +158,7 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
     <view class="title">{{data.name}}</view>
     <view class="big">{{money(data.priceCent)}}</view>
     <view class="row">有效期 {{data.validDays}} 天</view>
-    <view class="row">权益 {{data.totalCount==null?'月卡':data.totalCount+' 次'}}</view>
+    <view class="row">权益 {{data.cardType==='MONTH_CARD'||data.totalCount==null?'月卡':data.totalCount+' 次'}}</view>
     <button :disabled="data.status!=='ON_SALE'" @tap="choose">选择这张卡</button>
   </template>
   <view v-if="!busy&&!error&&!items.length&&['history','versions','credit','faces'].includes(page)" class="empty">暂无记录</view>

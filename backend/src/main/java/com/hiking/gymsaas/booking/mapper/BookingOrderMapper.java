@@ -19,6 +19,26 @@ import org.apache.ibatis.annotations.Update;
 @InterceptorIgnore(tenantLine = "true")
 public interface BookingOrderMapper extends BaseMapper<BookingOrder> {
 
+    record Receipt(long orderId, String channel, long refundableCent) {}
+
+    // 只查询本页已鉴权订单。未成功支付、零元和卡权益订单没有可推断的资金渠道。
+    @Select("""
+        <script>
+        SELECT p.order_id,p.channel,GREATEST(0,p.amount_cent-COALESCE((
+          SELECT sum(r.amount_cent) FROM payment_record r WHERE r.refund_of_id=p.id
+          AND r.kind='REFUND' AND r.status IN ('SUCCEEDED','PENDING')),0))::bigint refundable_cent
+        FROM payment_record p WHERE p.kind='RECEIPT' AND p.status='SUCCEEDED' AND p.order_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<Receipt> receipts(@Param("ids") List<Long> ids);
+
+    default java.util.Map<Long,Receipt> receiptsByOrder(List<BookingOrder> page) {
+        if (page.isEmpty()) return java.util.Map.of();
+        return receipts(page.stream().map(BookingOrder::getId).toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(Receipt::orderId, r -> r));
+    }
+
     // 自定义查询不套用实体 autoResultMap：rule_snapshot JSON 列必须显式声明 TypeHandler。
     @Select("SELECT * FROM booking_order WHERE id = #{id} FOR UPDATE")
     @Results(id = "bookingOrderRow", value = @Result(column = "rule_snapshot", property = "ruleSnapshot",

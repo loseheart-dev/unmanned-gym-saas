@@ -189,7 +189,7 @@ public class OrderServiceImpl implements OrderService {
         order.setReviewRequired(false);
         order.setMemberCardId(memberCardId);
         orders.insert(order);
-        return new IdempotencyService.Outcome<>(201, view(order, store.getName()));
+        return new IdempotencyService.Outcome<>(201, view(order, store.getName(), null));
     }
 
     @Override
@@ -544,10 +544,11 @@ public class OrderServiceImpl implements OrderService {
         Map<Long, String> names = reader.storeNames(
                         orders.stream().map(BookingOrder::getStoreId).distinct().toList()).stream()
                 .collect(Collectors.toMap(BookingMapper.StoreNameRow::id, BookingMapper.StoreNameRow::name));
-        return orders.stream().map(order -> view(order, names.get(order.getStoreId()))).toList();
+        var receipts = this.orders.receiptsByOrder(orders);
+        return orders.stream().map(order -> view(order, names.get(order.getStoreId()), receipts.get(order.getId()))).toList();
     }
 
-    private OrderViews.Order view(BookingOrder order, String storeName) {
+    private OrderViews.Order view(BookingOrder order, String storeName, BookingOrderMapper.Receipt receipt) {
         return new OrderViews.Order(order.getId().toString(), order.getOrderNo(),
                 order.getMerchantId().toString(), order.getStoreId().toString(), storeName,
                 order.getSlotId().toString(), at(order.getStartAt()), at(order.getEndAt()),
@@ -556,7 +557,8 @@ public class OrderServiceImpl implements OrderService {
                 at(order.getConfirmedAt()), order.getCancelStage(), at(order.getCancelRequestedAt()),
                 at(order.getCancelledAt()), order.getCancelReason(), Boolean.TRUE.equals(order.getReviewRequired()),
                 order.getRuleSnapshot(), "MOCK",
-                order.getMemberCardId() == null ? null : order.getMemberCardId().toString());
+                order.getMemberCardId() == null ? null : order.getMemberCardId().toString(),
+                receipt == null ? null : receipt.channel(), receipt == null ? 0 : receipt.refundableCent());
     }
 
     private OrderViews.Payment payment(PaymentRecord record) {

@@ -30,18 +30,20 @@ async function alerts(){
 }
 watch(()=>user.value,()=>{clearInterval(poll);urgent.value=0;if(user.value){alerts();poll=setInterval(alerts,12000)}})
 onUnmounted(()=>clearInterval(poll))
-const path=ref(location.hash.slice(1))
-window.onhashchange=()=>path.value=location.hash.slice(1)
+const currentPath=()=>location.hash.slice(1)==='merchant/credit-events'?'merchant/credit':location.hash.slice(1)
+const path=ref(currentPath())
+window.onhashchange=()=>path.value=currentPath()
+const studioEnabled=ref(false)
+const selectedPath=computed(()=>path.value==='team'?'staff':path.value)
 const allowed=o=>canAccess(user.value,o)
-const availableMenu=computed(()=>menu.map(([key,name,pages])=>[key,name,
-  key==='devices'&&user.value?.role==='ADMIN'&&!user.value.demo?{...pages,studio:'模拟门禁'}:pages]))
-const nav=computed(()=>availableMenu.value.map(([key,name,pages])=>({key,name,tabs:Object.entries(pages).filter(([p])=>p==='studio'||allowed(route(p)))})).filter(g=>g.tabs.length))
-const group=computed(()=>nav.value.find(g=>g.tabs.some(([p])=>p===path.value))||nav.value[0])
-const page=computed(()=>group.value?.tabs.find(([p])=>p===path.value)||group.value?.tabs[0])
+const nav=computed(()=>menu.map(([key,name,pages])=>({key,name,tabs:Object.entries(pages).filter(([p])=>
+ key==='studio'?user.value?.role==='ADMIN'&&!user.value.demo&&studioEnabled.value:allowed(route(p)))})).filter(g=>g.tabs.length))
+const group=computed(()=>nav.value.find(g=>g.tabs.some(([p])=>p===selectedPath.value))||nav.value[0])
+const page=computed(()=>group.value?.tabs.find(([p])=>p===selectedPath.value)||group.value?.tabs[0])
 async function refreshStores(){
  if(allowed(route('stores')))try{stores.value=(await call(route('stores'),{page:1,pageSize:100})).data.items}catch{stores.value=[]}
 }
-provide('ctx',{allowed,stores,refreshStores,user})
+provide('ctx',{allowed,stores,refreshStores,user,studioEnabled})
 function demoLogin(){
  preview(true)
  error.value=''
@@ -50,7 +52,7 @@ function demoLogin(){
  location.hash=import.meta.env.VITE_MONO_STUDIO==='1'&&path.value?path.value:'dashboard'
  refreshStores()
 }
-function clear(){preview(false);authenticate();user.value=null;stores.value=[];login.value={};error.value=''}
+function clear(){studioEnabled.value=false;preview(false);authenticate();user.value=null;stores.value=[];login.value={};error.value=''}
 window.addEventListener('expired',()=>{clear();error.value='登录已过期，请重新登录'})
 async function enter(){
  if(busy.value)return
@@ -61,7 +63,9 @@ async function enter(){
  try{
  const {data}=await call(route('auth/login','post'),{username,password:login.value.password})
  if(!data?.accessToken||!data.admin)throw Error('登录服务暂时不可用，请稍后重试')
- authenticate(data.accessToken);login.value={};user.value=data.admin;refreshStores()
+ authenticate(data.accessToken)
+ studioEnabled.value=data.admin.role==='ADMIN'&&await desk('studio/enabled').catch(()=>false)===true
+ login.value={};user.value=data.admin;refreshStores()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function leave(){
@@ -92,8 +96,12 @@ if(import.meta.env.VITE_MONO_STUDIO==='1')onMounted(demoLogin)
 <button v-if="user.demo" @click="leave">退出</button><SignOut v-else @confirm="leave"/></div></header>
 <main class="content">
 <nav class="bar tabs2"><a v-for="[p,t] in group.tabs" :key="p" :href="'#'+p" :class="{active:p===page[0]}">{{t}}</a></nav>
-<component v-if="custom[page[0]]" :is="custom[page[0]]" :key="page[0]" :path="page[0]" @changed="alerts"/>
-<CameraStudio v-else-if="page[0]==='studio'" :stores="stores"/>
+<template v-if="page[0]==='staff'">
+<div class="bar"><a href="#staff" :class="{signal:path!=='team'}">员工账号</a><a href="#team" :class="{signal:path==='team'}">岗位与门店</a></div>
+<Team v-if="path==='team'"/><Panel v-else :op="route('staff')"/>
+</template>
+<component v-else-if="custom[page[0]]" :is="custom[page[0]]" :key="page[0]" :path="page[0]" @changed="alerts"/>
+<CameraStudio v-else-if="group.key==='studio'" :stores="stores" :tab="page[0]"/>
 <Panel v-else :key="page[0]" :op="route(page[0])"/>
 </main></div>
 </template></template>

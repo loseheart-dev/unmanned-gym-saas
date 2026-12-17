@@ -12,8 +12,13 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class StudioController {
     private final StudioService studio;
+    private final com.hiking.gymsaas.common.security.DevAccess dev;
+
+    @GetMapping("/admin/studio/enabled")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Boolean> enabled() { return ApiResponse.ok(dev.studio()); }
+
     public record CameraInput(String gateId, Boolean person) {}
-    public record Match(String gateId, String code) {}
 
     @GetMapping("/admin/studio/{store}/gates")
     @PreAuthorize("hasRole('ADMIN')")
@@ -27,20 +32,12 @@ public class StudioController {
         return ApiResponse.ok(studio.observe(store, input.gateId(), input.person()));
     }
 
-    @PostMapping("/admin/studio/{store}/match")
+    public record LightInput(String gateId, boolean on) {}
+
+    @PostMapping("/admin/studio/{store}/light")
     @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<?> match(@PathVariable String store, @RequestBody Match input) {
-        studio.match(store, input.gateId(), input.code());
+    public ApiResponse<?> light(@PathVariable String store, @RequestBody LightInput input) {
+        studio.light(store, input.gateId(), input.on());
         return ApiResponse.ok(true);
-    }
-
-    @PostMapping("/app/orders/{order}/studio-pair")
-    public ApiResponse<?> issue(@PathVariable String order) {
-        return ApiResponse.ok(studio.issue(order));
-    }
-
-    @PostMapping("/app/orders/{order}/studio-result")
-    public ApiResponse<?> read(@PathVariable String order, @RequestBody Match input) {
-        return ApiResponse.ok(studio.read(order, input.code()));
     }
 }

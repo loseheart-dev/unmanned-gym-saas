@@ -3,9 +3,10 @@ import {ref,computed} from 'vue'
 import {onLoad,onShow,onPullDownRefresh} from '@dcloudio/uni-app'
 import {request} from '../api'
 import {serviceTitles as titles,serviceStatus as status,support} from '../support.mjs'
+import {paymentLabel} from '../history.mjs'
 import {stamp,money} from '../time.mjs'
 const mode=ref(''),context=ref({}),stores=ref([]),store=ref({}),text=ref(''),photo=ref(''),rows=ref([]),task=ref(),busy=ref(false),error=ref(''),page=ref(1),more=ref(false)
-const time=x=>x?stamp(x.includes('Z')?x.replace(' ','T'):x+'Z'):''
+const time=x=>x?stamp(/(Z|[+-]\d\d:\d\d)$/.test(x)?x.replace(' ','T'):x+'Z'):''
 const preview=computed(()=>photo.value?'data:image/jpeg;base64,'+photo.value:'')
 const sos=computed(()=>mode.value==='SOS')
 const notice=title=>uni.showToast({title,icon:'none'})
@@ -23,25 +24,37 @@ async function refresh(append=false){
   const next=append?page.value+1:1
   const data=await request((mode.value==='messages'?'/messages':'/support')+'?page='+next)
   rows.value=append?[...rows.value,...data]:data;page.value=next;more.value=data.length===50
- }else{
-  const q=context.value
-  const list=await request('/support/stores')
-  if(q.paymentId&&!q.storeId){
-   const bill=await request('/payments/'+q.paymentId)
-   if(bill.orderId||bill.visitId){
-    const item=await request(bill.orderId?'/orders/'+bill.orderId:'/visits/'+bill.visitId)
-    q.storeId=item.storeId
-   }
+ }else if(mode.value==='APPEAL'){
+  const next=append?page.value+1:1
+  const list=await request('/support/payments?page='+next+params(context.value,['paymentId','memberCardId','visitId']))
+  rows.value=append?[...rows.value,...list]:list
+  page.value=next;more.value=list.length===50
+  if(!append){
+   const selected=list.find(x=>String(x.id)===String(payment.value?.id))
+   payment.value=null;store.value={};stores.value=[]
+   if(selected||context.value.paymentId&&list.length===1)await selectPayment(selected||list[0])
   }
-  stores.value=list.filter(x=>!q.merchantId||String(x.merchantId)===String(q.merchantId))
-  store.value=stores.value.find(s=>String(s.id)===String(q.storeId))||(!q.storeId&&stores.value.length===1?stores.value[0]:{})
- }
+ }else await loadStores(context.value)
+}
+const payment=ref()
+const params=(q,keys)=>keys.filter(k=>q[k]).map(k=>'&'+k+'='+encodeURIComponent(q[k])).join('')
+const business=p=>(p.memberCardId?(p.kind==='REFUND'?'退卡':'购卡'):p.visitId?'超时':'预约')+(p.kind==='REFUND'?'退款':'支付')
+async function loadStores(q){
+ store.value={}
+ const bound=!!(q.orderId||q.visitId)
+ const list=await request('/support/stores'+(bound?'?'+params(q,['orderId','visitId']).slice(1):''))
+ stores.value=list.filter(x=>(!q.merchantId||String(x.merchantId)===String(q.merchantId))&&(!q.storeId||String(x.id)===String(q.storeId)))
+ if(stores.value.length===1)store.value=stores.value[0]
+}
+async function selectPayment(p){
+ await loadStores(p)
+ payment.value=p
 }
 function submit(){
  if(!store.value.id)return notice('请选择所在门店')
  if(!sos.value&&!text.value.trim())return notice('请填写问题描述')
  run(async()=>{
-  const q=context.value
+  const q=payment.value?{paymentId:payment.value.id}:context.value
   const result=await request('/support',{category:mode.value,storeId:store.value.id,orderId:q.orderId,visitId:q.visitId,paymentId:q.paymentId,description:text.value.trim()||'需要现场协助',photo:photo.value||null})
   context.value={id:result.id};mode.value='detail';title();photo.value='';await refresh()
  })
@@ -83,7 +96,7 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
  <template v-if="mode==='cases'">
   <view class="flex shortcuts">
    <view @tap="support('FAULT')" role="button"><uni-icons type="compose" color="#ff7147" :size="24"/>故障反馈</view>
-   <view @tap="uni.navigateTo({url:'/pages/details?p=history'})" role="button"><uni-icons type="wallet" color="#ff7147" :size="24"/>费用申诉</view>
+   <view @tap="support('APPEAL')" role="button"><uni-icons type="wallet" color="#ff7147" :size="24"/>费用申诉</view>
    <view @tap="support('SOS')" role="button"><uni-icons type="phone" color="#ff7147" :size="24"/>现场求助</view>
   </view>
   <view class="title">处理记录</view>
@@ -106,7 +119,7 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
    <view v-if="task.category==='SOS'&&task.status!=='RESOLVED'" class="warning">如有人身危险，请立即拨打 110 或 120。</view>
    <view class="caseRow"><view>{{task.description}}</view><view class="muted" v-if="task.orderNo">预约单 {{task.orderNo}}</view>
    <image v-if="photo" :src="preview" mode="widthFix" class="photo"/></view>
-   <view class="row" v-for="p in task.payments" :key="p.paymentNo">{{p.kind==='RECEIPT'?'收款':'退款'}}<text>{{money(p.amountCent)}}</text></view>
+   <view class="row" v-for="p in task.payments" :key="p.paymentNo">{{paymentLabel(p.channel)}} · {{p.kind==='RECEIPT'?'收款':'退款'}}<text>{{money(p.amountCent)}}</text></view>
    <view class="title">处理进度</view>
    <view class="step" v-for="(h,i) in task.history" :key="i"><view class="flex">{{h.action}}<text class="muted">{{time(h.createdAt)}}</text></view><view class="sub">{{h.content}}</view></view>
    <view class="step" v-if="task.resolution&&task.history[task.history.length-1]?.action!=='已办结'">已办结<view class="sub">{{task.resolution}}</view></view>
@@ -116,16 +129,34 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
  <template v-else>
   <view class="big">{{titles[mode]}}</view>
   <view v-if="sos" class="warning">如有人身危险，请立即拨打 110 或 120。门店消息可能无法即时响应。</view>
-  <picker :range="stores" range-key="name" :disabled="!!context.storeId" @change="store=stores[$event.detail.value]">
-    <view class="row">所在门店 <text>{{store.name||'请选择'}} {{context.storeId?'':'›'}}</text></view>
+  <template v-if="mode==='APPEAL'&&!payment">
+   <view class="title">选择申诉交易</view>
+   <view class="caseRow" v-for="r in rows" :key="r.id" role="button" @tap="run(()=>selectPayment(r))">
+    <view class="flex"><text>{{business(r)}} · {{r.storeName||r.merchantName}}</text><text>{{money(r.amountCent)}} ›</text></view>
+    <view class="sub">{{paymentLabel(r.channel)}} · {{time(r.completedAt)}}</view>
+    <view class="muted">{{r.paymentNo}}</view>
+   </view>
+   <view v-if="!busy&&!error&&!rows.length" class="empty">暂无可申诉的收退款记录</view>
+   <button v-if="more" class="line" @tap="run(()=>refresh(true))">加载更多</button>
+  </template>
+  <template v-else>
+  <view class="caseRow" v-if="payment">
+   <view class="flex">{{business(payment)}} · {{money(payment.amountCent)}} <text v-if="!context.paymentId" class="signal" @tap="payment=null">重选交易</text></view>
+   <view class="sub">{{payment.merchantName}} · {{paymentLabel(payment.channel)}}</view>
+   <view class="muted">{{payment.paymentNo}}</view>
+  </view>
+  <view class="warning" v-if="!busy&&!stores.length">暂无可受理的门店，无法提交{{titles[mode]}}</view>
+  <picker v-else-if="stores.length" :range="stores" range-key="name" :disabled="stores.length===1" @change="store=stores[$event.detail.value]">
+    <view class="row">所在门店 <text>{{store.name||'请选择'}} {{store.status==='CLOSED'?'（已关闭）':stores.length===1?'':'›'}}</text></view>
   </picker>
   <view class="row" v-if="store.phone" @tap="call">联系门店 <text class="signal">{{store.phone}}</text></view>
-  <view class="row" v-if="context.visitId||context.paymentId||context.orderId">{{context.visitId?'到店记录':context.paymentId?'交易记录':'预约记录'}} <text>#{{context.visitId||context.paymentId||context.orderId}}</text></view>
+  <view class="row" v-if="!payment&&(context.visitId||context.orderId)">{{context.visitId?'到店记录':context.paymentId?'交易记录':'预约记录'}} <text>#{{context.visitId||context.paymentId||context.orderId}}</text></view>
   <view class="title">{{sos?'位置与情况（选填）':'问题描述'}}</view>
   <textarea v-model="text" maxlength="500" :placeholder="sos?'例如，在自由力量区需要帮助':'请描述遇到的问题'"/>
   <view v-if="!sos" class="row" @tap="choose">补充图片 <text class="signal">{{photo?'更换图片':'添加图片'}}</text></view>
   <view v-if="photo"><image :src="preview" mode="widthFix" class="photo"/><text class="muted" @tap="photo=''">移除</text></view>
-  <view class="dock"><button :disabled="busy||!store.id" @tap="submit">{{sos?'向门店求助':mode==='APPEAL'?'提交申诉':'提交反馈'}}</button></view>
+  <view v-if="stores.length" class="dock"><button :disabled="busy||!store.id" @tap="submit">{{sos?'向门店求助':mode==='APPEAL'?'提交申诉':'提交反馈'}}</button></view>
+  </template>
  </template>
  <template v-if="mode==='cases'||mode==='messages'">
   <view class="empty" v-if="!busy&&!error&&!rows.length">{{mode==='cases'?'暂无处理记录':'暂无消息'}}</view>

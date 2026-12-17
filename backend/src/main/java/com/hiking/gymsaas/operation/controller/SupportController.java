@@ -19,7 +19,18 @@ public class SupportController {
     static final String HANDLE="hasRole('ADMIN') or hasAuthority('REVIEW_HANDLE')";
 
     @GetMapping("/app/support/stores")
-    public ApiResponse<?> contact() { return ApiResponse.ok(desk.stores(false)); }
+    public ApiResponse<?> contact(@RequestParam(required=false) Long orderId,
+                                  @RequestParam(required=false) Long visitId) {
+        return ApiResponse.ok(desk.memberStores(orderId, visitId));
+    }
+
+    @GetMapping("/app/support/payments")
+    public ApiResponse<?> payments(@RequestParam(required=false) Long paymentId,
+                                   @RequestParam(required=false) Long visitId,
+                                   @RequestParam(required=false) Long memberCardId,
+                                   @RequestParam(defaultValue="1") int page) {
+        return ApiResponse.ok(desk.payments(paymentId, visitId, memberCardId, page));
+    }
 
     @PostMapping("/app/support")
     @ResponseStatus(HttpStatus.CREATED)

@@ -140,7 +140,9 @@ test('设备详情保留零电量与布尔值，隐藏无关操作和内部字�
  assert.equal(display('storeId',row,path,[{id:'8',name:'滨江店'}]),'滨江店')
  assert.deepEqual(view.objects,['capabilities'])
  assert.deepEqual(layout('',row.capabilities).sections[0].fields,['remoteOpen'])
- assert.doesNotMatch(JSON.stringify(view),/password|snapshotId|newKey|provider/)
+ assert.doesNotMatch(JSON.stringify(view),/password|snapshotId|newKey/)
+ assert.ok(view.badges.includes('provider'))
+ assert.equal(display('provider',row,path,[]),'模拟设备')
  for(const suffix of ['open-requests','scan-code-rotation','video/live-authorization','recording-segments']){
   assert.equal(applicable({p:path+'/'+suffix},row),false)
  }
@@ -157,4 +159,30 @@ test('登录失败显示对应提示，不展示请求编号或触发会话过�
  }
  mock.mock.mockImplementation(async()=>{throw new TypeError('Failed to fetch')})
  await assert.rejects(login,{message:'无法连接登录服务，请检查网络后重试'})
+})
+
+test('模拟渠道以成功流水为准，卡和未知订单不推断渠道',()=>{
+ const view=layout('orders/{orderId}',{paymentMode:'MOCK',paymentChannel:'WALLET'})
+ assert.doesNotMatch(JSON.stringify(view),/paymentMode/)
+ assert.match(JSON.stringify(view),/paymentChannel/)
+ assert.equal(show('paymentChannel','WALLET'),'模拟余额')
+ assert.equal(show('channel','MOCK'),'模拟支付（免扣款）')
+ assert.equal(show('paymentChannel','OTHER'),'未知渠道')
+})
+test('按状态、真实可退金额和卡权益展示动作',()=>{
+ const available=(p,row)=>applicable({p},row)
+ for(const name of ['manual-cancellation','cancellation']){
+  assert.equal(available('orders/{orderId}/'+name,{status:'RESERVED'}),true)
+  assert.equal(available('orders/{orderId}/'+name,{status:'IN_USE'}),false)
+ }
+ const refund='orders/{orderId}/refunds',paid={status:'FINISHED',benefitType:'TIME_FEE',refundableCent:500}
+ assert.equal(available(refund,paid),true)
+ assert.equal(available(refund,{...paid,refundableCent:0}),false)
+ assert.equal(available(refund,{...paid,benefitType:'MONTH_CARD'}),false)
+ const card='member-cards/{cardId}/count-compensation'
+ assert.equal(available(card,{status:'ACTIVE',cardType:'MONTH_CARD',remainingCount:0,totalCount:5}),false)
+ assert.equal(available(card,{status:'ACTIVE',cardType:'COUNT_CARD',remainingCount:1,totalCount:5}),true)
+ assert.equal(available('reports/daily/refresh',{}),false)
+ assert.equal(available('device-operations/{operationId}/retry',{retryAllowed:false}),false)
+ assert.equal(available('devices/{deviceId}/video/live-authorization',{deviceType:'CAMERA'}),false)
 })

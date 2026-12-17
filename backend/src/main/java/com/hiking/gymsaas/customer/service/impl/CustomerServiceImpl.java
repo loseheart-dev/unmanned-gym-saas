@@ -130,8 +130,9 @@ public class CustomerServiceImpl implements CustomerService {
                 .eq(BookingOrder::getMerchantId, merchantId)
                 .eq(BookingOrder::getUserId, user)
                 .orderByDesc(BookingOrder::getCreatedAt, BookingOrder::getId));
+        var receipts = orders.receiptsByOrder(page.getRecords());
         return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(),
-                page.getRecords().stream().map(this::orderView).toList());
+                page.getRecords().stream().map(o -> orderView(o, receipts.get(o.getId()))).toList());
     }
 
     @Override
@@ -295,7 +296,7 @@ public class CustomerServiceImpl implements CustomerService {
                 event.getReason(), at(event.getOccurredAt()));
     }
 
-    private OrderViews.Order orderView(BookingOrder order) {
+    private OrderViews.Order orderView(BookingOrder order, BookingOrderMapper.Receipt receipt) {
         return new OrderViews.Order(order.getId().toString(), order.getOrderNo(), order.getMerchantId().toString(),
                 order.getStoreId().toString(), relations.storeName(order.getStoreId()),
                 order.getSlotId().toString(), at(order.getStartAt()), at(order.getEndAt()),
@@ -304,7 +305,8 @@ public class CustomerServiceImpl implements CustomerService {
                 at(order.getConfirmedAt()), order.getCancelStage(), at(order.getCancelRequestedAt()),
                 at(order.getCancelledAt()), order.getCancelReason(), Boolean.TRUE.equals(order.getReviewRequired()),
                 order.getRuleSnapshot(), "MOCK",
-                order.getMemberCardId() == null ? null : order.getMemberCardId().toString());
+                order.getMemberCardId() == null ? null : order.getMemberCardId().toString(),
+                receipt == null ? null : receipt.channel(), receipt == null ? 0 : receipt.refundableCent());
     }
 
     private VisitViews.Visit visitView(VisitSession visit) {

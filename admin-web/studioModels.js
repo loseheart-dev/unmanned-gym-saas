@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url'
 
 export function studioModels() {
   const files=new Map()
-  for(const model of ['blazeface','facemesh','faceres','movenet-lightning']){
+  for(const model of ['movenet-lightning']){
     for(const ext of ['bin','json']){
       const name=model+'.'+ext
       files.set('/camera-models/'+name,fileURLToPath(new URL('./node_modules/@vladmandic/human/models/'+name,import.meta.url)))

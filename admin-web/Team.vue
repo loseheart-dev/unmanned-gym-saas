@@ -41,18 +41,18 @@ onMounted(load)
 <template>
 <section class="workspace">
 <p role="alert" v-if="error">{{error}}</p>
-<div class="opbar"><h2>成员 · {{team.staff.length}}</h2><a class="signal" href="#staff">新建与管理员工</a></div>
+<div class="opbar"><h2>成员 · {{team.staff.length}}</h2></div>
 <el-table :data="team.staff">
 <el-table-column prop="username" label="成员"/><el-table-column label="岗位"><template #default="{row}">{{roleName(row)}}</template></el-table-column>
 <el-table-column label="管理范围"><template #default="{row}">{{storeNames(row)}}</template></el-table-column>
 <el-table-column label="状态" width="96"><template #default="{row}">{{row.status==='ACTIVE'?'已启用':'已停用'}}</template></el-table-column>
-<el-table-column align="right" label="操作" width="172"><template #default="{row}">
+<el-table-column v-if="!user.demo" align="right" label="操作" width="172"><template #default="{row}">
 <el-button v-if="row.role!=='ADMIN'" link @click="person={...row,all:!row.storeIds,storeIds:row.storeIds||[]}">岗位与范围</el-button>
 <el-button v-if="String(row.id)!==user.id" type="danger" link @click="save(()=>remove(row))">移除</el-button>
 </template></el-table-column>
 </el-table>
-<div class="opbar"><h2>岗位权限矩阵</h2><el-button type="primary" @click="role={name:'',permissions:[]}"><Plus :size="15"/> 新建岗位</el-button></div>
-<div class="matrix"><table><thead><tr><th>业务权限</th><th v-for="r in positions" :key="r.id||0"><button :disabled="!r.id" @click="role={...r,permissions:[...r.permissions]}">{{r.name}} <span class="signal" v-if="r.id">编辑</span></button></th></tr></thead>
+<div class="opbar"><h2>岗位权限矩阵</h2><el-button v-if="!user.demo" type="primary" @click="role={name:'',permissions:[]}"><Plus :size="15"/> 新建岗位</el-button></div>
+<div class="matrix"><table><thead><tr><th>业务权限</th><th v-for="r in positions" :key="r.id||0"><button :disabled="!r.id||user.demo" @click="role={...r,permissions:[...r.permissions]}">{{r.name}} <span class="signal" v-if="r.id&&!user.demo">编辑</span></button></th></tr></thead>
 <tbody v-for="[group,codes] in groups" :key="group"><tr v-for="(code,i) in codes" :key="code"><td><small>{{i?'':group}}</small>{{show('permissions',code)}}</td><td v-for="r in positions" :key="r.id||0"><Check v-if="r.permissions.includes(code)" :size="16" color="var(--ok)" aria-label="已授权"/><span v-else class="muted">—</span></td></tr></tbody></table></div>
 </section>
 <el-dialog :model-value="!!role" @close="role=null" :title="role?.id?'编辑岗位':'新建岗位'" width="min(570px,92vw)">
@@ -60,13 +60,13 @@ onMounted(load)
 <div class="bar" v-if="!role.id"><el-button v-for="(codes,name) in templates" :key="name" @click="role={name,permissions:[...codes]}">{{name}}</el-button></div>
 <label class="field">岗位名称<el-input maxlength="40" v-model="role.name"/></label>
 <Permissions v-model="role.permissions" role="OPERATOR" editable/>
-<p v-if="role.id">保存后，岗位成员须重新登录，权限立即更新。</p>
+<p v-if="role.id">岗位成员的权限将立即更新，需重新登录。<span v-if="!role.permissions.includes('REVIEW_HANDLE')">未结任务将退回队列。</span></p>
 </template><template #footer><el-button @click="role=null">取消</el-button><el-button type="primary" :disabled="!role?.name.trim()" :loading="busy" @click="save(()=>desk('team/roles',role))">保存岗位</el-button></template></el-dialog>
 <el-dialog :model-value="!!person" @close="person=null" :title="person?.username" width="min(450px,92vw)">
 <template v-if="person"><label class="field">岗位<el-select v-model="person.roleId" placeholder="选择岗位"><el-option v-for="r in team.roles" :key="r.id" :label="r.name" :value="r.id"/><el-option label="撤销业务权限" :value="0"/></el-select></label>
 <el-switch v-model="person.all" active-text="全部门店" inactive-text="指定门店"/>
 <el-checkbox-group v-if="!person.all" v-model="person.storeIds"><el-checkbox v-for="s in team.stores" :key="s.id" :value="s.id">{{s.name}}</el-checkbox></el-checkbox-group>
-<p>保存将替换原授权，员工需重新登录，未结任务退回队列。</p></template>
-<template #footer><el-button @click="person=null">取消</el-button><el-button type="primary" :loading="busy" :disabled="person?.roleId==null||(!person?.all&&!person?.storeIds.length)" @click="apply">保存授权</el-button></template>
+<p>{{person.roleId===0?'将清除岗位和全部业务权限。':'将替换原岗位或独立授权。'}}员工需重新登录，未结任务退回队列。</p></template>
+<template #footer><el-button @click="person=null">取消</el-button><el-button type="primary" :loading="busy" :disabled="person?.roleId==null||(!person?.all&&!person?.storeIds.length)" @click="apply">确认变更</el-button></template>
 </el-dialog>
 </template>

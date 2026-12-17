@@ -285,6 +285,55 @@ components:
       required: true
       schema: *1
 paths:
+  "/api/v1/app/support/stores":
+    get:
+      operationId: memberServiceStores
+      summary: 查询营业门店或本人历史记录绑定的原门店
+      x-owner: mini-app
+      x-status: implemented
+      parameters:
+      - {in: query, name: orderId, schema: {type: integer}}
+      - {in: query, name: visitId, schema: {type: integer}}
+      responses:
+        '200': {description: 本人预约或到店记录可返回已关闭的原门店}
+  "/api/v1/app/support/payments":
+    get:
+      operationId: memberAppealablePayments
+      summary: 查询本人可申诉的成功收退款
+      x-owner: mini-app
+      x-status: implemented
+      parameters:
+      - {in: query, name: paymentId, schema: {type: integer}}
+      - {in: query, name: memberCardId, schema: {type: integer}}
+      - {in: query, name: visitId, schema: {type: integer}}
+      - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+      responses:
+        '200':
+          description: 每页 50 条。申诉使用流水 id 作为 paymentId，预约与到店绑定原门店，卡交易限同商家营业门店。
+  "/api/v1/admin/studio/enabled":
+    get:
+      operationId: studioEnabled
+      summary: 管理员查询当前环境是否启用模拟设备
+      x-owner: admin-web
+      x-status: implemented
+      responses:
+        '200': {description: data 为布尔值}
+        '403': {description: 仅管理员可查询}
+  "/api/v1/admin/studio/{store}/devices/{device}/passes/{pass}/revoke":
+    post:
+      operationId: revokeStudioPass
+      summary: 管理员撤销指定模拟锁的单笔订单通行权限
+      x-owner: admin-web
+      x-status: implemented
+      parameters:
+      - {in: path, name: store, required: true, schema: {type: integer}}
+      - {in: path, name: device, required: true, schema: {type: integer}}
+      - {in: path, name: pass, required: true, schema: {type: integer}}
+      responses:
+        '200': {description: 停止本锁扫码及密码入场，不取消订单或退款}
+        '403': {description: 仅管理员可撤销}
+        '404': {description: 功能未启用或超出管理范围}
+        '409': {description: 凭证已使用、撤销或过期}
   "/api/v1/app/auth/wechat-login":
     post:
       tags:
@@ -5970,6 +6019,8 @@ paths:
                                     type: string
                                     description: 门店名称
                                 description: 下单时冻结的营业/计费规则
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -7004,6 +7055,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -7283,6 +7336,8 @@ paths:
                                 - timezone
                                 - merchantName
                                 - storeName
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -7523,6 +7578,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -7821,6 +7878,8 @@ paths:
                             - timezone
                             - merchantName
                             - storeName
+                          paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                          refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                           paymentMode:
                             type: string
                             enum:
@@ -8149,6 +8208,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -8429,6 +8490,8 @@ paths:
                                   storeName:
                                     type: string
                                     description: 门店名称
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -8650,6 +8713,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -8909,6 +8974,8 @@ paths:
                             - timezone
                             - merchantName
                             - storeName
+                          paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                          refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                           paymentMode:
                             type: string
                             enum:
@@ -9195,6 +9262,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -13924,6 +13993,11 @@ paths:
                         - OFFLINE
                         - UNKNOWN
                         description: ONLINE/OFFLINE/UNKNOWN
+                      storeName:
+                        type: string
+                      orderId:
+                        type: [string, "null"]
+                        description: 当前用户在此入口可通行的预约编号，无有效预约时为空
                       supportsRemoteOpen:
                         type: boolean
                     required:
@@ -15590,6 +15664,7 @@ paths:
                           - windows
                           - lastError
                           - provider
+                      studioPasswordAvailable: {type: boolean, description: 当前订单存在可用且未使用的模拟门锁密码}
                       canRequestOpen:
                         type: boolean
                         description: 最终写接口仍重新鉴权

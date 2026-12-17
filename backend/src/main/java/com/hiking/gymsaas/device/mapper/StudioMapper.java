@@ -37,12 +37,38 @@ public interface StudioMapper {
         """)
     Snapshot snapshot(long merchant, long store, long gate);
 
+    record Activity(String action, String status, String orderId, String orderNo, java.time.LocalDateTime at, String receiptId) {}
+
+    @Select("""
+        SELECT o.action,o.status,o.order_id::text AS order_id,b.order_no,
+            COALESCE(o.executed_at,o.received_at,o.accepted_at,o.created_at) AS at,concat('open-',o.id) receipt_id
+        FROM device_operation o JOIN device d ON d.id=o.device_id AND d.provider='MOCK'
+        LEFT JOIN booking_order b ON b.id=o.order_id AND b.store_id=o.store_id AND b.merchant_id=o.merchant_id
+        WHERE o.merchant_id=#{merchant} AND o.store_id=#{store}
+          AND ((o.device_id=#{gate} AND o.action='OPEN') OR o.action IN ('LIGHT_ON','LIGHT_OFF'))
+        UNION ALL
+        SELECT e.event_type,e.processing_status,e.matched_order_id::text,b.order_no,e.occurred_at,concat('event-',e.id)
+        FROM device_event e JOIN device d ON d.id=e.device_id AND d.provider='MOCK'
+        LEFT JOIN booking_order b ON b.id=e.matched_order_id AND b.store_id=e.store_id AND b.merchant_id=e.merchant_id
+        WHERE e.merchant_id=#{merchant} AND e.store_id=#{store}
+          AND ((e.device_id=#{gate} AND e.event_type IN ('ENTRY','ONLINE','OFFLINE','LOW_BATTERY','DOOR_LEFT_OPEN'))
+            OR e.event_type='HUMAN_ALARM')
+        ORDER BY at DESC LIMIT 12
+        """)
+    List<Activity> events(long merchant, long store, long gate);
+
     @Select("""
         SELECT id FROM device WHERE merchant_id=#{merchant} AND store_id=#{store}
         AND provider='MOCK' AND device_type='CAMERA' AND status='ACTIVE' AND online_status='ONLINE'
         ORDER BY id LIMIT 1
         """)
     Long camera(long merchant, long store);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM device WHERE merchant_id=#{merchant} AND store_id=#{store}
+          AND provider='MOCK' AND device_type='CAMERA' AND status='ACTIVE')
+        """)
+    boolean hasCamera(long merchant, long store);
 
     @Insert("""
         INSERT INTO device_event (merchant_id,store_id,device_id,dedup_key,event_type,occurred_at,
@@ -70,19 +96,23 @@ public interface StudioMapper {
         """)
     int observe(long merchant, long store, boolean person);
 
+    default int off(long merchant, long store) {
+        return switchLight(merchant, store, false);
+    }
+
     @Insert("""
         INSERT INTO device_operation(merchant_id,store_id,device_id,operation_no,action,generation,
             business_key,next_attempt_at,request_summary,status,executed_at,received_at)
-        SELECT s.merchant_id,s.id,d.id,gen_random_uuid()::text,'LIGHT_OFF',s.light_generation,
-          CONCAT('STUDIO_OFF:',d.id,':',s.light_generation,':',gen_random_uuid()::text),LOCALTIMESTAMP(3),
+        SELECT s.merchant_id,s.id,d.id,gen_random_uuid()::text,CASE WHEN #{on} THEN 'LIGHT_ON' ELSE 'LIGHT_OFF' END,s.light_generation,
+          CONCAT('STUDIO_LIGHT:',d.id,':',s.light_generation,':',gen_random_uuid()::text),LOCALTIMESTAMP(3),
           jsonb_build_object('source','STUDIO','provider','MOCK'),'SUCCEEDED',LOCALTIMESTAMP(3),LOCALTIMESTAMP(3)
         FROM store s JOIN device d ON d.store_id=s.id AND d.device_type='LIGHT'
-          AND d.provider='MOCK' AND d.status='ACTIVE' AND d.mock_scenario='SUCCESS'
+          AND d.provider='MOCK' AND d.status='ACTIVE' AND d.online_status='ONLINE' AND d.mock_scenario='SUCCESS'
         WHERE s.id=#{store} AND s.merchant_id=#{merchant} AND s.light_mode='AUTO'
-          AND NOT EXISTS(SELECT 1 FROM visit_session v WHERE v.store_id=s.id AND (v.status='IN_STORE' OR v.review_required=TRUE))
+          AND (#{on} OR (NOT EXISTS(SELECT 1 FROM visit_session v WHERE v.store_id=s.id AND (v.status='IN_STORE' OR v.review_required=TRUE))
           AND (SELECT action FROM device_operation WHERE device_id=d.id AND status='SUCCEEDED'
-               ORDER BY executed_at DESC,id DESC LIMIT 1)='LIGHT_ON'
+               AND action IN ('LIGHT_ON','LIGHT_OFF') ORDER BY executed_at DESC,id DESC LIMIT 1)='LIGHT_ON'))
         """)
-    int off(long merchant, long store);
+    int switchLight(long merchant, long store, boolean on);
 
 }

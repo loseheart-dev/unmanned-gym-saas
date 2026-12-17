@@ -17,10 +17,10 @@ const days=computed(()=>Math.ceil((Date.parse(props.card.validTo)-props.now)/864
         <text>{{active&&days<=7?'即将到期':status}}{{detail?'':'  ›'}}</text>
       </view>
       <view class="product">{{card.productSnapshot?.name||card.productName||'会员卡'}}</view>
-      <view v-if="card.remainingCount!=null"><text class="number">{{card.remainingCount}}</text> 次{{total?' / 共 '+total+' 次':''}}</view>
+      <view v-if="card.cardType!=='MONTH_CARD' && card.remainingCount!=null"><text class="number">{{card.remainingCount}}</text> 次{{total?' / 共 '+total+' 次':''}}</view>
       <view v-else-if="active&&days>0"><text class="number">{{days}}</text> 天剩余</view>
       <view v-else>{{card.productSnapshot?.validDays?card.productSnapshot.validDays+' 天':'月卡'}}</view>
-      <view v-if="total && card.remainingCount!=null" class="track"><view :style="{width:Math.min(100,100*card.remainingCount/total)+'%'}"/></view>
+      <view v-if="total && card.cardType!=='MONTH_CARD' && card.remainingCount!=null" class="track"><view :style="{width:Math.min(100,100*card.remainingCount/total)+'%'}"/></view>
       <view v-if="card.validTo">{{dateKey(card.validTo)}} {{hm(card.validTo)}} 到期</view>
       <view v-else-if="card.status==='PENDING_PAYMENT'">付款后生效</view>
     </view>

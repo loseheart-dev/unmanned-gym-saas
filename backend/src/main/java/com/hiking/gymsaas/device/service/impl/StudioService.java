@@ -6,14 +6,11 @@ import com.hiking.gymsaas.common.security.CurrentIdentity;
 import com.hiking.gymsaas.common.security.AuthRateLimiter;
 import com.hiking.gymsaas.common.security.DevAccess;
 import com.hiking.gymsaas.common.util.Ids;
-import com.hiking.gymsaas.device.mapper.AccessMapper;
 import com.hiking.gymsaas.device.mapper.StudioMapper;
 import com.hiking.gymsaas.device.mapper.StudioMapper.Gate;
-import com.hiking.gymsaas.device.service.DeviceAccessService;
-import java.security.SecureRandom;
 import java.time.Duration;
+import com.hiking.gymsaas.common.security.StoreScope;
 import java.util.List;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import com.hiking.gymsaas.device.service.DeviceGateway;
@@ -22,17 +19,12 @@ import com.hiking.gymsaas.common.security.ExpiringValues;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Short-lived rendezvous only. Biometric data stays in the terminal's memory. */
 @Service
 @Profile("!bootstrap")
 @RequiredArgsConstructor
 public class StudioService {
-    private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Duration TTL = Duration.ofMinutes(3);
     private final Optional<DeviceGateway> gateway;
     private final StudioMapper studio;
-    private final AccessMapper orders;
-    private final DeviceAccessService access;
     private final ExpiringValues cache;
     private final DevAccess dev;
     private final AuthRateLimiter limiter;
@@ -43,6 +35,7 @@ public class StudioService {
 
     public List<Gate> gates(String storeId) {
         requireEnabled();
+        StoreScope.check(Ids.parse(storeId));
         return studio.gates(CurrentIdentity.merchantId(), Ids.parse(storeId));
     }
 
@@ -51,13 +44,14 @@ public class StudioService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
-    public record State(StudioMapper.Snapshot status, boolean camera, Long remaining, boolean protocol) {}
+    public record State(StudioMapper.Snapshot status, boolean camera, Long remaining, boolean protocol,
+                        List<StudioMapper.Activity> events, java.time.Instant observedAt) {}
 
     @Transactional
     public State observe(String storeId, String gateId, Boolean person) {
         gate(storeId, gateId);
         long merchant = CurrentIdentity.merchantId(), store = Ids.parse(storeId), entry = Ids.parse(gateId);
-        Long generation = studio.lock(merchant, store);
+        Long generation = person == null ? null : studio.lock(merchant, store);
         Long camera = studio.camera(merchant, store);
         var before = studio.snapshot(merchant, store, entry);
         Long remaining = null;
@@ -80,53 +74,19 @@ public class StudioService {
                 }
             }
         }
-        return new State(studio.snapshot(merchant, store, entry), camera != null, remaining, gateway.isPresent());
+        return new State(person == null ? before : studio.snapshot(merchant, store, entry),
+                camera != null, remaining, gateway.isPresent(), studio.events(merchant,store,entry), java.time.Instant.now());
     }
 
-    public Map<String,String> issue(String orderId) {
-        requireEnabled();
-        long user = CurrentIdentity.customer().id();
-        limiter.check("studio-issue", Long.toString(user), 10, 60);
-        if (!access.orderAccess(orderId).canRequestOpen()) throw new BusinessException(ErrorCode.STATE_CONFLICT);
-        var order = orders.orderForRead(Ids.parse(orderId));
-        if (studio.gates(order.getMerchantId(), order.getStoreId()).isEmpty()) {
-            throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED);
+    @Transactional
+    public void light(String storeId, String gateId, boolean on) {
+        gate(storeId, gateId);
+        limiter.check("studio-light", Long.toString(CurrentIdentity.admin().id()), 30, 60);
+        long merchant = CurrentIdentity.merchantId(), store = Ids.parse(storeId);
+        Long generation = studio.lock(merchant,store);
+        if (studio.switchLight(merchant,store,on) == 0) {
+            throw new BusinessException(on ? ErrorCode.STATE_CONFLICT : ErrorCode.LIGHT_OFF_UNSAFE);
         }
-        String value = user + ":" + order.getId();
-        String code = Integer.toString(10000000 + RANDOM.nextInt(90000000));
-        String prefix = prefix(order.getMerchantId(), order.getStoreId(), code);
-        if (!Boolean.TRUE.equals(cache.setIfAbsent(prefix, value, TTL))) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT);
-        }
-        cache.set("studio:latest:" + value, code, TTL);
-        return Map.of("code", code);
-    }
-
-    private String prefix(long merchant, long store, String code) {
-        if (code == null || !code.matches("[0-9]{8}")) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-        return "studio:pair:" + merchant + ":" + store + ":" + code;
-    }
-
-    public void match(String storeId, String gateId, String code) {
-        var entry = gate(storeId, gateId);
-        if (!"ONLINE".equals(entry.onlineStatus())) throw new BusinessException(ErrorCode.STATE_CONFLICT);
-        limiter.check("studio-match", Long.toString(CurrentIdentity.admin().id()), 20, 60);
-        String key = prefix(CurrentIdentity.merchantId(), Ids.parse(storeId), code);
-        String value = cache.take(key);
-        if (value == null || !code.equals(cache.get("studio:latest:" + value))) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT);
-        }
-        cache.set("studio:ready:" + value + ":" + code, entry.scanCode(), Duration.ofSeconds(15));
-    }
-
-    // The customer must still submit the regular open request, with all reservation checks.
-    public Map<String,String> read(String orderId, String code) {
-        requireEnabled();
-        String value = CurrentIdentity.customer().id() + ":" + Ids.parse(orderId);
-        if (code == null || !code.matches("[0-9]{8}") || !code.equals(cache.get("studio:latest:" + value))) {
-            throw new BusinessException(ErrorCode.STATE_CONFLICT);
-        }
-        String scan = cache.take("studio:ready:" + value + ":" + code);
-        return Map.of("scanCode", scan == null ? "" : scan);
+        cache.delete("studio:quiet:" + merchant + ":" + store + ":" + generation);
     }
 }

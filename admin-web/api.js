@@ -77,3 +77,19 @@ export async function studioCall(store,action,values){
  const fields=Object.keys(values||{}).map(name=>({name}))
  return (await call({p:'studio/'+store+'/'+action,m:values?'post':'get',params:[],fields,body:!!values},values)).data
 }
+
+// 媒体也使用当前登录凭据。避免把访问令牌放进 URL 或视频元素。
+export async function studioMedia(store,resource,body){
+ if(!token||demo||!/^\d+$/.test(store)||! /^(frame|clips(?:\/[\da-f-]+\.webm)?)$/.test(resource))throw Error('无效的录像请求')
+ const current=token
+ const headers={Authorization:'Bearer '+current}
+ if(body)headers['Content-Type']=resource==='frame'?'image/jpeg':'video/webm'
+ const response=await fetch('/api/v1/admin/studio/'+store+'/video/'+resource,{
+  headers,method:body?'POST':'GET',body,redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(resource==='frame'?3500:15000)
+ })
+ if(current!==token)throw Error('登录状态已变更')
+ if(response.status===401)window.dispatchEvent(new Event('expired'))
+ if(!response.ok)throw Error(response.status===413?'录像分段过大':response.status===404?'录像或摄像头不可用':'媒体服务暂不可用')
+ if(!body&&response.status!==204)return response.blob()
+}

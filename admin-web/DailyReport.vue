@@ -12,7 +12,7 @@ const groups={
 </script>
 <template>
 <section class="daily">
- <header class="muted"><time>{{record.date}}</time>
+ <header class="muted"><time>{{record.date}}</time><span>模拟交易金额，不计入真实收款</span>
   <span v-if="!record.paymentsByChannel?.length&&record.paymentChannel">{{record.paymentChannel.split(',').map(c=>show('paymentChannel',c)).join('、')}}</span>
   <span v-if="record.updatedAt">更新于 {{show('updatedAt',record.updatedAt)}}</span>
  </header>

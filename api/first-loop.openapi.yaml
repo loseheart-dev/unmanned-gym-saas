@@ -2651,6 +2651,8 @@ components:
           type: boolean
         ruleSnapshot:
           $ref: '#/components/schemas/RuleSnapshot'
+        paymentChannel: {type: string, nullable: true, description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+        refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
         paymentMode:
           type: string
           description: ''
@@ -2837,6 +2839,12 @@ components:
           - ONLINE
           - OFFLINE
           - UNKNOWN
+        storeName:
+          type: string
+        orderId:
+          type: string
+          nullable: true
+          description: 当前用户在此入口可通行的预约编号，无有效预约时为空
         supportsRemoteOpen:
           type: boolean
       required:

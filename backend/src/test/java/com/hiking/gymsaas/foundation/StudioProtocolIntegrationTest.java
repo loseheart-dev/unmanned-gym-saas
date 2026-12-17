@@ -28,8 +28,6 @@ class StudioProtocolIntegrationTest {
         registry.add("app.security.dev.key", () -> "");
         registry.add("app.studio.pin-key", () -> UUID.randomUUID().toString());
     }
-    @org.springframework.test.context.bean.override.mockito.MockitoBean
-    com.hiking.gymsaas.account.service.WechatSoterClient wechat;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @Autowired com.hiking.gymsaas.booking.service.impl.AttendanceJob attendance;
@@ -91,31 +89,32 @@ class StudioProtocolIntegrationTest {
         assertEquals("ACTIVE",value("SELECT state FROM simulator_pass WHERE order_id=?",order));
     }
 
-    @Test void classroomAcceptsOnlyOneSignedChallengeWithDevLoginDisabled() throws Exception {
+    @Test void revocationBlocksPinAndScanWithoutCancellingOrder() throws Exception {
+        long pass=id("SELECT id FROM simulator_pass WHERE order_id=?",order);
+        String code=post(path+"/studio-password",customer,Map.of(),200).path("password").asText();
+        String revoke=gatePath+"/passes/"+pass+"/revoke";
+        post(revoke,admin,Map.of(),200);
+        post(revoke,admin,Map.of(),409);
+        post(path+"/studio-password",customer,Map.of(),404);
+        post(gatePath,admin,Map.of("event","PIN","code","67#"+code),409);
+        post(path+"/open-requests",customer,Map.of("scanCode",scan),409);
+        gateway.dispatch();
+        assertEquals("REVOKED",value("SELECT state FROM simulator_pass WHERE order_id=?",order));
+        assertEquals("RESERVED",value("SELECT status FROM booking_order WHERE id=?",order));
+    }
+
+    @Test void scanRequiresReceiptBeforeConfirmation() throws Exception {
         post("/dev/auth/customer-login",admin,Map.of(),404);
-        org.mockito.Mockito.when(wechat.enabled()).thenReturn(true);
-        var challenge=post(path+"/soter/challenge",customer,Map.of("scanCode",scan),200).required("challenge").asText();
-        String original=json.writeValueAsString(Map.of("raw",challenge));
-        var proof=Map.of("scanCode",scan,"resultJSON",original,"resultJSONSignature","signed");
-        org.mockito.Mockito.when(wechat.verify(scan,original,"signed")).thenReturn(true);
-        var op=post(path+"/soter/open",customer,proof,202);
-        post(path+"/soter/open",customer,proof,403);
-        org.mockito.Mockito.verify(wechat).verify(scan,original,"signed");
+        var op=post(path+"/open-requests",customer,Map.of("scanCode",scan),202);
+        assertEquals("PENDING",op.required("status").asText());
+        assertFalse(op.required("canConfirmEntry").asBoolean());
         gateway.dispatch();
         events.recoverEvents();
         assertEquals("SUCCEEDED",value("SELECT status FROM device_operation WHERE id=?",op.required("id").asLong()));
-        assertEquals(1,id("SELECT COUNT(*) FROM device_operation WHERE order_id=? AND action='OPEN'",order));
-    }
-
-    @Test void failedWechatVerificationConsumesTheChallengeWithoutOpening() throws Exception {
-        org.mockito.Mockito.when(wechat.enabled()).thenReturn(true);
-        var challenge=post(path+"/soter/challenge",customer,Map.of("scanCode",scan),200).required("challenge").asText();
-        String original=json.writeValueAsString(Map.of("raw",challenge));
-        var proof=Map.of("scanCode",scan,"resultJSON",original,"resultJSONSignature","bad");
-        post(path+"/soter/open",customer,proof,403);
-        post(path+"/soter/open",customer,proof,403);
-        org.mockito.Mockito.verify(wechat).verify(scan,original,"bad");
-        assertEquals(0,id("SELECT COUNT(*) FROM device_operation WHERE order_id=? AND action='OPEN'",order));
+        assertEquals(0,id("SELECT COUNT(*) FROM visit_session WHERE store_id=?",store));
+        var state=post("/admin/studio/"+store+"/observe",admin,Map.of("gateId",Long.toString(gate)),200);
+        assertEquals(order,state.at("/events/0/orderId").asLong());
+        assertEquals("SUCCEEDED",state.at("/events/0/status").asText());
     }
 
     @Test void absenceWaitsForLateEvidenceAndDeductsOnce() {

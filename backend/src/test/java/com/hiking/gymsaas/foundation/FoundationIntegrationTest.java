@@ -1123,6 +1123,36 @@ class FoundationIntegrationTest {
     }
 
     @Test
+    void appealsRequireOwnedSuccessfulPaymentAndItsOriginalStore() throws Exception {
+        long store=insertStore(merchantA), other=insertStore(merchantA);
+        jdbc.update("UPDATE store SET status='OPEN' WHERE merchant_id=?",merchantA);
+        var user=bookingCustomer();
+        long order=paidOrder(user,store,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusDays(2),true);
+        long payment=jdbc.queryForObject("SELECT id FROM payment_record WHERE order_id=?",Long.class,order);
+        var raw=mvc.perform(get("/admin/orders/"+order).header("Authorization",bearer(tokenA)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals("WALLET",json.readTree(raw).at("/data/paymentChannel").asText());
+        assertEquals(1000,json.readTree(raw).at("/data/refundableCent").asLong());
+        jdbc.update("UPDATE store SET status='CLOSED' WHERE id=?",store);
+        raw=mvc.perform(get("/app/support/stores?orderId="+order).header("Authorization",bearer(user)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(store,json.readTree(raw).at("/data/0/id").asLong());
+        raw=mvc.perform(get("/app/support/payments?paymentId="+payment).header("Authorization",bearer(user)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(store,json.readTree(raw).at("/data/0/storeId").asLong());
+        for (long id : List.of(other,store)) {
+            mvc.perform(post("/app/support").header("Authorization",bearer(user))
+                    .header("Idempotency-Key",prefix+"-appeal-"+id).contentType("application/json")
+                    .content(json.writeValueAsString(Map.of("category","APPEAL","storeId",id,"paymentId",payment,"description","核对余额"))))
+                    .andExpect(id==store?status().isCreated():status().isNotFound());
+        }
+        mvc.perform(post("/app/support").header("Authorization",bearer(user))
+                .header("Idempotency-Key",prefix+"-no-payment").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("category","APPEAL","storeId",store,"orderId",order,"description","核对余额"))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void serviceRequestsRespectStoreTenantAndCustomerBoundaries() throws Exception {
         long store=insertStore(merchantA), other=insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE merchant_id=?",merchantA);
@@ -1200,6 +1230,28 @@ class FoundationIntegrationTest {
     }
 
     @Test
+    void studioClipsRequireScopedAdministratorAndRejectUnboundedUploads() throws Exception {
+        long store = insertStore(merchantA);
+        jdbc.update("""
+            INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,
+                provider_device_id,capabilities,online_status)
+            VALUES(?,?,'Camera','CAMERA','INDOOR','MOCK',?,'video','{}','ONLINE')
+            """,merchantA,store,prefix);
+        String base="/admin/studio/"+store+"/video/";
+        String op=login("operator");
+        visitHttp("GET",base+"clips",op,null,403,false);
+        visitHttp("GET",base+"clips",tokenB,null,404,false);
+        visitHttp("GET",base+"clips",tokenA,null,200,false);
+        mvc.perform(post(base+"clips").contentType("video/webm").content(new byte[32])
+                .header("Authorization",bearer(tokenA))).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post(base+"clips").contentType("video/webm").content(new byte[2097153])
+                .header("Authorization",bearer(tokenA))).andExpect(status().isPayloadTooLarge());
+        jdbc.update("UPDATE admin_user SET store_scope='[]' WHERE id=?",adminA);
+        visitHttp("GET",base+"clips",tokenA,null,404,false);
+        visitHttp("GET","/admin/studio/"+store+"/gates",tokenA,null,404,false);
+    }
+
+    @Test
     void cameraStudioLinksPaidPassToOneGateAndSettles() throws Exception {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN',light_mode='AUTO' WHERE id=?", store);
@@ -1223,18 +1275,13 @@ class FoundationIntegrationTest {
         assertEquals(1,visitHttp("POST",admin+"observe",tokenA,quiet,200,false).at("/status/alarms").asInt());
         long order=paidOrder(customer,store,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusHours(1));
         String path="/app/orders/"+order+"/";
-        visitHttp("POST",path+"studio-pair",customer,Map.of(),409,false);
+        assertFalse(visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false).hasNonNull("orderId"));
         // Advance the fixture to its reserved interval, without inserting a credential.
         jdbc.update("UPDATE booking_order SET start_at=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE',pay_deadline=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE' WHERE id=?",order);
         jdbc.update("UPDATE credential_window SET valid_from=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE' WHERE store_id=?",store);
-        String code=visitHttp("POST",path+"studio-pair",customer,Map.of(),200,false).path("code").asText();
-        var pair=Map.of("gateId",gate,"code",code);
-        visitHttp("POST",admin+"match",tokenB,pair,404,false);
-        visitHttp("POST",admin+"match",tokenA,pair,200,false);
-        visitHttp("POST",admin+"match",tokenA,pair,409,false);
-        var result=visitHttp("POST",path+"studio-result",customer,Map.of("code",code),200,false);
-        assertEquals(prefix+"ACCESS",result.path("scanCode").asText());
-        assertEquals("",visitHttp("POST",path+"studio-result",customer,Map.of("code",code),200,false).path("scanCode").asText());
+        var point=visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false);
+        assertEquals(order,point.path("orderId").asLong());
+        assertEquals("fixture",point.path("storeName").asText());
         var open=visitHttp("POST",path+"open-requests",customer,Map.of("scanCode",prefix+"ACCESS","startVisitOnSuccess",true),202,false);
         deviceEvents.recoverEvents();
         var status=visitHttp("POST",admin+"observe",tokenA,quiet,200,false).path("status");
@@ -1247,7 +1294,7 @@ class FoundationIntegrationTest {
         assertTrue(visitHttp("POST",admin+"observe",tokenA,seen,200,false).path("remaining").isNull());
         deviceEvents.recoverEvents();
         assertEquals(1,count("SELECT COUNT(*) FROM access_credential WHERE store_id=? AND observed_status='REVOKED' AND observed_generation=generation",store));
-        visitHttp("POST",path+"studio-pair",customer,Map.of(),409,false);
+        assertFalse(visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false).hasNonNull("orderId"));
     }
 
     private long insertStore(long merchant) {

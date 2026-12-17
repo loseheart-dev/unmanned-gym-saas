@@ -52,7 +52,7 @@ function resolveOrder(cancel){
   const reason=draft.value.trim()
   if(!reason||reason.length>255)return ElMessage.warning('请填写 1 至 255 字的处理原因')
   const path='orders/'+t.orderId+(cancel?'/cancellation':'/refunds')
-  const content=cancel?'将取消本段预约，撤回通行权益后原路退款或返还卡次。':'将原路退还预约费 ¥'+(creditable.value/100).toFixed(2)+'，同时办结该请求。'
+  const content=cancel?'将取消本段预约，撤回通行权益后原路退款或返还卡次。故障取消不扣商家信用分。':'将原路退还预约费 ¥'+(creditable.value/100).toFixed(2)+'，同时办结该请求。'
   await ElMessageBox.confirm(content,cancel?'故障取消预约':'退还预约费',{type:'warning',confirmButtonText:'确认处理',cancelButtonText:'返回'})
   const response=await desk(path,{reviewTaskId:String(t.id),reason,...(cancel?{}:{amountCent:creditable.value})})
   draft.value=''
@@ -113,7 +113,7 @@ onUnmounted(()=>clearInterval(timer))
 <blockquote>{{focus.description}}</blockquote>
 <el-image v-if="focus.photo" fit="cover" style="width:130px;height:100px;border-radius:10px" :src="'data:image/jpeg;base64,'+focus.photo" :preview-src-list="['data:image/jpeg;base64,'+focus.photo]" preview-teleported/>
 <div class="opbar" v-if="focus.orderNo"><span>预约 {{focus.orderNo}} · {{show('status',focus.orderStatus)}}</span><el-button v-if="allowed(route('orders/{orderId}'))" @click="related=true">核查订单</el-button></div>
-<div class="opbar" v-for="p in focus.payments" :key="p.paymentNo"><span>{{p.kind==='RECEIPT'?'收款':'退款'}} · {{p.paymentNo}}</span><b>¥{{(p.amountCent/100).toFixed(2)}}</b></div>
+<div class="opbar" v-for="p in focus.payments" :key="p.paymentNo"><span>{{show('channel',p.channel)}} · {{p.kind==='RECEIPT'?'收款':'退款'}} · {{p.paymentNo}}</span><b>¥{{(p.amountCent/100).toFixed(2)}}</b></div>
 <div class="opbar"><h2>{{focus.assignee||'待领取'}}</h2><div class="bar">
 <el-button v-if="can('REVIEW_HANDLE')&&focus.status==='OPEN'" @click="claim" :loading="busy">受理</el-button>
 <Handoff :task="focus" @changed="refresh"/></div></div>

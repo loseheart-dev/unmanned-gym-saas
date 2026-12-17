@@ -36,26 +36,34 @@ async function download(){
  try{
   const {default:Excel}=await import('exceljs')
   const book=new Excel.Workbook(),sheet=book.addWorksheet('交易明细',{views:[{state:'frozen',ySplit:1}]})
-  sheet.addRow(['交易时间（北京）','门店','业务','业务单号','流水号','原收款流水号','渠道','收款（元）','退款（元）','净额（元）'])
+  sheet.addRow(['交易时间（北京）','门店','业务','业务单号','流水号','原收款流水号','渠道','模拟收款（元）','模拟退款（元）','模拟净额（元）'])
   for(const r of data.value.items){
    const n=r.amountCent/100,pay=r.kind==='RECEIPT'
    sheet.addRow([stamp(r.completedAt),r.storeName,r.category,r.referenceNo,r.paymentNo,r.originalNo,show('channel',r.channel),pay?n:0,pay?0:n,pay?n:-n])
   }
   sheet.autoFilter='A1:J1'
-  sheet.columns.forEach((col,i)=>{col.width=[25,20,16,34,34,34,15,15,15,15][i];if(i>6)col.numFmt='#,##0.00'})
+  sheet.columns.forEach((col,i)=>{col.width=[25,20,16,34,34,34,24,20,20,20][i];if(i>6)col.numFmt='#,##0.00'})
   const totals=book.addWorksheet('对账汇总')
   totals.addRows([['起止日期',...range.value],['交易笔数',data.value.items.length],['收款（元）',receipts.value/100],['退款（元）',refunds.value/100],['净额（元）',(receipts.value-refunds.value)/100]])
-  totals.columns.forEach(c=>c.width=20)
+  totals.addRow(['统计口径','模拟交易，不计入真实收款'])
+  totals.addRow(['渠道','模拟收款（元）','模拟退款（元）','模拟净额（元）'])
+  for(const channel of new Set(data.value.items.map(r=>r.channel))){
+   const rows=data.value.items.filter(r=>r.channel===channel)
+   const sum=kind=>rows.reduce((n,r)=>n+(r.kind===kind?r.amountCent:0),0)/100
+   totals.addRow([show('channel',channel),sum('RECEIPT'),sum('REFUND'),sum('RECEIPT')-sum('REFUND')])
+  }
+  totals.columns.forEach(c=>c.width=32)
   for(const ws of [sheet,totals])ws.getRow(1).eachCell(cell=>{cell.font={bold:true,color:{argb:'FFFFFFFF'}};cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1C1C21'}}})
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
-  a.download='门店对账_'+range.value.join('_')+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+  a.download='模拟交易对账_'+range.value.join('_')+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
  }catch(e){ElMessage.error(e.message)}finally{exporting.value=false}
 }
 onMounted(load)
 </script>
 <template>
 <section class="workspace" v-loading="busy">
+<p v-if="!credit" class="muted">模拟交易金额，含免扣款和模拟余额，不计入真实收款。</p>
 <div v-if="!credit" class="opbar">
 <div class="bar"><el-date-picker type="daterange" v-model="range" value-format="YYYY-MM-DD" range-separator="至" :clearable="false" @change="load()"/>
 <el-select v-model="store" style="width:165px" @change="load()"><el-option label="全部门店" :value="0"/><el-option v-for="s in data?.stores" :key="s.id" :label="s.name" :value="s.id"/></el-select></div>

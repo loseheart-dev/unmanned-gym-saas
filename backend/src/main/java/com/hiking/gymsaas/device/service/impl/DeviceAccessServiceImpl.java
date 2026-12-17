@@ -60,7 +60,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
 
     @Override
     public AccessViews.AccessPoint resolve(String scanCode) {
-        CurrentIdentity.customer();
+        long user = CurrentIdentity.customer().id();
         var device = entryDevice(scanCode);
         var store = mapper.store(device.getStoreId());
         var merchant = mapper.merchant(device.getMerchantId());
@@ -68,9 +68,24 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                 || "DISABLED".equals(store.getStatus()) || !device.getMerchantId().equals(store.getMerchantId())) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+        // 入口只定位设备。按本人、商家、门店及该设备当前的授权窗口匹配，开门时仍需锁内复核。
+        String orderId = null;
+        var now = mapper.lockedNow();
+        boolean supported = DeviceRules.supportsRemoteOpen(device.getCapabilities());
+        if (supported && "ONLINE".equals(device.getOnlineStatus())) {
+            for (var order : mapper.activePaidOrders(user, store.getId())) {
+                if ("RESERVED".equals(order.getStatus()) && store.getMerchantId().equals(order.getMerchantId())
+                        && DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())
+                        && admissionAllowed(order, store, merchant)
+                        && mapper.activeGrant(store.getId(),user,order.getId(),device.getId(),now) != null) {
+                    orderId = order.getId().toString();
+                    break;
+                }
+            }
+        }
         return new AccessViews.AccessPoint(device.getId().toString(), device.getStoreId().toString(),
                 device.getMerchantId().toString(), device.getName(), device.getDirection(), device.getProvider(),
-                device.getOnlineStatus(), DeviceRules.supportsRemoteOpen(device.getCapabilities()));
+                device.getOnlineStatus(), supported, store.getName(), orderId);
     }
 
     private Device entryDevice(String scanCode) {
@@ -117,7 +132,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     if (defaultEntry) throw new BusinessException(ErrorCode.CAPABILITY_UNSUPPORTED);
                     var device = entryDevice(input.scanCode());
                     // 扫码入口必须匹配订单门店
-                    if (!device.getStoreId().equals(order.getStoreId())) {
+                    if (!device.getStoreId().equals(order.getStoreId()) || !device.getMerchantId().equals(order.getMerchantId())) {
                         throw new BusinessException(ErrorCode.NOT_FOUND);
                     }
                     if (!DeviceRules.supportsRemoteOpen(device.getCapabilities())) {
@@ -137,6 +152,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     var cutoff = now.minusMinutes(DeviceRules.CONFIRM_WINDOW_MINUTES);
                     var existing = mapper.existingOpenOperation(id, userId, cutoff);
                     if (existing != null) {
+                        if (!device.getId().equals(existing.getDeviceId())) throw new BusinessException(ErrorCode.STATE_CONFLICT);
                         return new IdempotencyService.Outcome<>(202, view(existing, order, device, store, now));
                     }
                     // 失败任务可安全重试：旧 FAILED 置 SUPERSEDED，新任务使用新业务键，
@@ -247,7 +263,8 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
         else if (Boolean.TRUE.equals(mapper.blockedCustomer(order.getMerchantId(), userId))) reason = "MERCHANT_BLOCKED";
         else if (!DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())) reason = "OUTSIDE_ACCESS_WINDOW";
         return new AccessViews.OrderAccess(order.getId().toString(), at(authorizedEnd), credentials,
-                canRequestOpen && reason == null, reason);
+                canRequestOpen && reason == null, reason, canRequestOpen && reason == null
+                        && gateway.orElse(null) instanceof StudioGateway studio && studio.hasPassword(id,userId));
     }
 
     // ---------- 内部 ----------
