@@ -26,14 +26,14 @@ import org.apache.ibatis.annotations.Update;
 public interface BookingMapper {
 
     /** 锁内当前时间（DB UTC），避免应用时钟偏差影响支付截止边界。 */
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime lockedNow();
 
     @Select("SELECT id FROM customer_user WHERE id = #{id} FOR UPDATE")
     Long lockCustomerUser(long id);
 
     /** booking_order 外键要求 (merchant_id,user_id) 已有商家顾客关系；首次预约时建立。 */
-    @Insert("INSERT IGNORE INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId})")
+    @Insert("INSERT INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId}) ON CONFLICT DO NOTHING")
     int ensureMerchantCustomer(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
     @Select("SELECT merchant_id, user_id, blocked, block_reason, credit_score, booking_restricted_until "
@@ -89,20 +89,20 @@ public interface BookingMapper {
                         @Param("storeId") long storeId);
 
     /** 目标订单尚未完成的撤权/开门命令（Q071/Q072）：有则取消转处理中，不先退款释放。 */
-    @Select("SELECT (SELECT COUNT(*) FROM device_operation WHERE order_id = #{orderId} AND user_id = #{userId} "
-            + "AND status IN ('PENDING','RUNNING','UNKNOWN') FOR UPDATE) + "
-            + "(SELECT COUNT(*) FROM access_credential c JOIN credential_window w ON w.credential_id = c.id "
-            + "WHERE c.user_id = #{userId} AND JSON_CONTAINS(w.basis_order_ids, JSON_QUOTE(CAST(#{orderId} AS CHAR))) "
+    @Select("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM device_operation WHERE order_id = #{orderId} AND user_id = #{userId} "
+            + "AND status IN ('PENDING','RUNNING','UNKNOWN') FOR UPDATE) locked_rows) + "
+            + "(SELECT COUNT(*) FROM (SELECT 1 FROM access_credential c JOIN credential_window w ON w.credential_id = c.id "
+            + "WHERE c.user_id = #{userId} AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT)) "
             + "AND (w.generation = c.generation OR w.generation = c.observed_generation) "
             + "AND NOT (c.observed_status = 'NOT_GRANTED' OR (c.observed_status = 'REVOKED' "
-            + "AND c.observed_generation <=> c.generation)) FOR UPDATE)")
+            + "AND c.observed_generation  IS NOT DISTINCT FROM  c.generation)) FOR UPDATE) locked_rows)")
     long pendingOrderOperations(@Param("orderId") long orderId, @Param("userId") long userId);
 
     /** 订单是否已实际使用（有在店记录），用于 6.9 禁止把已使用伪造成未使用。 */
-    @Select("SELECT (SELECT COUNT(*) FROM visit_session WHERE merchant_id = #{merchantId} AND user_id = #{userId} "
+    @Select("SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM visit_session WHERE merchant_id = #{merchantId} AND user_id = #{userId} "
             + "AND last_order_id = #{orderId} AND NOT EXISTS (SELECT 1 FROM visit_order used "
-            + "WHERE used.visit_id=visit_session.id FOR SHARE) FOR UPDATE) + (SELECT COUNT(*) FROM visit_order "
-            + "WHERE merchant_id = #{merchantId} AND user_id = #{userId} AND order_id = #{orderId} FOR UPDATE)")
+            + "WHERE used.visit_id=visit_session.id FOR SHARE) FOR UPDATE) locked_rows) + (SELECT COUNT(*) FROM (SELECT 1 FROM visit_order "
+            + "WHERE merchant_id = #{merchantId} AND user_id = #{userId} AND order_id = #{orderId} FOR UPDATE) locked_rows)")
     long inStoreVisitsForOrder(@Param("orderId") long orderId, @Param("merchantId") long merchantId,
                                @Param("userId") long userId);
     @Select("<script>SELECT id, name FROM store WHERE id IN "

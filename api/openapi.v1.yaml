@@ -63,6 +63,27 @@ components:
           - '2026-11-24T02:30:00Z'
         data:
           description: 业务数据；具体类型由接口限定，未定义业务数据时为 null。
+    MyProfile:
+      type: object
+      additionalProperties: false
+      required: [id, nickname, avatarData, needsProfile, phoneMasked, phoneVerified]
+      properties:
+        id:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+        nickname:
+          type: [string, 'null']
+        avatarData:
+          type: [string, 'null']
+          description: 本人头像，经服务端解码、裁切和重新编码的 JPEG 或 PNG 数据 URL。
+          maxLength: 349551
+        needsProfile:
+          type: boolean
+          description: 尚未跳过、未设昵称和头像的微信账号返回 true，模拟会员与纯手机号账号返回 false。
+        phoneMasked:
+          type: [string, 'null']
+        phoneVerified:
+          type: boolean
     ApiError:
       type: object
       additionalProperties: false
@@ -188,6 +209,20 @@ components:
       description: 调用方的链路标识。普通请求提供非空值时透传至响应头和正文，未传时由服务端生成；幂等重放沿用首次响应标识。
       schema: *1
   responses:
+    MyProfileResponse:
+      description: 本人当前资料
+      headers:
+        X-Request-Id:
+          "$ref": "#/components/headers/XRequestId"
+      content:
+        application/json:
+          schema:
+            allOf:
+            - "$ref": "#/components/schemas/ApiEnvelope"
+            - type: object
+              properties:
+                data:
+                  "$ref": "#/components/schemas/MyProfile"
     Err400:
       description: VALIDATION_ERROR；请求格式、字段或参数非法，或业务写缺少幂等键。
       headers: &3
@@ -651,60 +686,70 @@ paths:
       - "$ref": "#/components/parameters/XRequestIdHeader"
       responses:
         '200':
-          description: 操作成功
-          headers:
-            X-Request-Id:
-              "$ref": "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required:
-                - code
-                - message
-                - requestId
-                - serverTime
-                - data
-                properties:
-                  code:
-                    type: string
-                    const: OK
-                  message:
-                    type: string
-                  requestId:
-                    type: string
-                    minLength: 1
-                  serverTime:
-                    type: string
-                    format: date-time
-                    pattern: Z$
-                  data:
-                    type: object
-                    additionalProperties: false
-                    required:
-                    - id
-                    - nickname
-                    - phoneMasked
-                    - phoneVerified
-                    properties:
-                      id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
-                      nickname:
-                        type:
-                        - string
-                        - 'null'
-                      phoneMasked:
-                        type:
-                        - string
-                        - 'null'
-                        description: 已验证手机号的脱敏值；未绑定时为 null。
-                      phoneVerified:
-                        type: boolean
+          "$ref": "#/components/responses/MyProfileResponse"
         '401':
           "$ref": "#/components/responses/Err401"
+        '403':
+          "$ref": "#/components/responses/Err403"
+        '503':
+          "$ref": "#/components/responses/Err503"
+    post:
+      tags:
+      - 个人资料
+      operationId: updateAppProfile
+      summary: 更新本人头像或昵称，或跳过首次提示
+      description: 需顾客 JWT。未传的资料字段保持不变。相同幂等键只执行一次写入，重试返回本人当前资料。
+      security:
+      - bearerAuth: []
+      x-owner: mini-app
+      x-status: implemented
+      x-contract-ref: '2.6'
+      parameters:
+      - "$ref": "#/components/parameters/XRequestIdHeader"
+      - "$ref": "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                nickname:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 去除首尾空白后不得为空或包含控制字符。
+                avatarData:
+                  type: string
+                  maxLength: 349551
+                  pattern: '^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+=*$'
+                  description: 解码后最大 256 KiB，宽高均不可超过 1024 像素。
+                skipProfile:
+                  type: boolean
+              oneOf:
+              - required: [skipProfile]
+                properties:
+                  skipProfile:
+                    const: true
+                maxProperties: 1
+              - anyOf:
+                - required: [nickname]
+                - required: [avatarData]
+                properties:
+                  skipProfile:
+                    const: false
+      responses:
+        '200':
+          "$ref": "#/components/responses/MyProfileResponse"
+        '400':
+          "$ref": "#/components/responses/Err400"
+        '401':
+          "$ref": "#/components/responses/Err401"
+        '403':
+          "$ref": "#/components/responses/Err403"
+        '409':
+          "$ref": "#/components/responses/Err409"
         '503':
           "$ref": "#/components/responses/Err503"
     patch:

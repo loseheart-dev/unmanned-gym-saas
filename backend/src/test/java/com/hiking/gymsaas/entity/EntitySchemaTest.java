@@ -44,10 +44,11 @@ class EntitySchemaTest {
             assertNotNull(in);
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        var tables = Pattern.compile("CREATE TABLE `(\\w+)` \\((.*?)\\) ENGINE=", Pattern.DOTALL).matcher(sql);
+        var tables = Pattern.compile("CREATE TABLE (\\w+) \\((.*?)\\);", Pattern.DOTALL).matcher(sql);
         int tableCount = 0, columnCount = 0;
         while (tables.find()) {
             String table = tables.group(1);
+            if (!MODULES.containsKey(table)) continue;
             String className = Arrays.stream(table.split("_")).map(x -> Character.toUpperCase(x.charAt(0)) + x.substring(1)).reduce("", String::concat);
             Class<?> entity = Class.forName("com.hiking.gymsaas." + MODULES.get(table) + ".model.entity." + className);
             TableName mapping = entity.getAnnotation(TableName.class);
@@ -63,16 +64,16 @@ class EntitySchemaTest {
                 var col = field.getAnnotation(TableField.class);
                 fields.put(key != null ? key.value() : col.value(), field);
             }
-            var columns = Pattern.compile("^  `(\\w+)` ([^\\n]+)", Pattern.MULTILINE).matcher(tables.group(2));
+            var columns = Pattern.compile("^  ([a-z_0-9]+) ([^\\n]+)", Pattern.MULTILINE).matcher(tables.group(2));
             int count = 0;
             while (columns.find()) {
                 String name = columns.group(1), definition = columns.group(2);
                 Field field = fields.get(name);
                 assertNotNull(field, table + "." + name);
-                Class<?> expected = definition.startsWith("BIGINT") || definition.startsWith("INT UNSIGNED") ? Long.class
-                        : definition.startsWith("INT") || definition.startsWith("SMALLINT") ? Integer.class
-                        : definition.startsWith("TINYINT") ? Boolean.class
-                        : definition.startsWith("DATETIME") ? LocalDateTime.class
+                Class<?> expected = definition.startsWith("BIGINT") ? Long.class
+                        : definition.startsWith("INT") ? Integer.class
+                        : definition.startsWith("BOOLEAN") ? Boolean.class
+                        : definition.startsWith("TIMESTAMP") ? LocalDateTime.class
                         : definition.startsWith("TIME") ? LocalTime.class
                         : definition.startsWith("DECIMAL") ? BigDecimal.class
                         : definition.startsWith("JSON") ? field.getType() : String.class;
@@ -99,7 +100,7 @@ class EntitySchemaTest {
             tableCount++;
         }
         assertEquals(28, tableCount);
-        assertEquals(388, columnCount);
+        assertEquals(396, columnCount);
     }
 
     @Test

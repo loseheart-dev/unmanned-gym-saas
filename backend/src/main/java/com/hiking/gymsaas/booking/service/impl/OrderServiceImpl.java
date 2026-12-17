@@ -2,7 +2,6 @@ package com.hiking.gymsaas.booking.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.hiking.gymsaas.visit.mapper.VisitMapper;
 import com.hiking.gymsaas.booking.mapper.AdminOrderMapper;
 import com.hiking.gymsaas.booking.mapper.BookingMapper;
 import com.hiking.gymsaas.booking.mapper.BookingOrderMapper;
@@ -34,6 +33,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.Profile;
+import com.hiking.gymsaas.device.service.DeviceGateway;
+import java.util.Optional;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.hiking.gymsaas.common.security.DevAccess;
 import com.hiking.gymsaas.booking.mapper.LocalEntryMapper;
@@ -49,7 +50,8 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class OrderServiceImpl implements OrderService {
-    private final VisitMapper visits;
+    private final Optional<DeviceGateway> gateway;
+    private final VisitWindowService windows;
     private final DevAccess dev;
     private final LocalEntryMapper localEntry;
     private final BookingMapper reader;
@@ -70,8 +72,9 @@ public class OrderServiceImpl implements OrderService {
                             CardMapper cards, CardLedgerMapper cardLedger,
                             IdempotencyService idempotency, AuditService audit, ObjectMapper json, PaidCancellation cancellation,
                             com.hiking.gymsaas.booking.mapper.CancellationMapper targets,
-                            DevAccess dev, LocalEntryMapper localEntry, VisitMapper visits) {
-        this.visits = visits;
+                            DevAccess dev, LocalEntryMapper localEntry, VisitWindowService windows, Optional<DeviceGateway> gateway) {
+        this.gateway = gateway;
+        this.windows = windows;
         this.dev = dev;
         this.localEntry = localEntry;
         this.cancellation = cancellation;
@@ -93,98 +96,100 @@ public class OrderServiceImpl implements OrderService {
         long userId = CurrentIdentity.customer().id();
         long slotId = Ids.parse(input.slotId());
         return idempotency.execute("createOrder", "POST", "/api/v1/app/orders", key, input,
-                OrderViews.Order.class, () -> {
-                    // 先无锁读取归属，再按 transaction_patterns 的顺序加锁并全部当前读复核
-                    var slotProbe = reader.slotForRead(slotId);
-                    if (slotProbe == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    var storeProbe = reader.storeForRead(slotProbe.getStoreId());
-                    if (storeProbe == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-                    long merchantId = storeProbe.getMerchantId();
+                OrderViews.Order.class, () -> reserve(input, userId, slotId));
+    }
 
-                    reader.lockCustomerUser(userId);
-                    reader.ensureMerchantCustomer(merchantId, userId);
-                    var customer = reader.lockMerchantCustomer(merchantId, userId);
-                    var store = reader.lockStoreConfig(storeProbe.getId(), merchantId);
-                    if (store == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    var slot = reader.lockSlotScoped(slotId, merchantId, store.getId());
-                    if (slot == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    // 锁内当前时间：时段开始与支付截止都用同一个时间基准
-                    LocalDateTime now = reader.lockedNow();
+    private IdempotencyService.Outcome<OrderViews.Order> reserve(OrderRequests.Create input, long userId, long slotId) {
+        // 先无锁读取归属，再按 transaction_patterns 的顺序加锁并全部当前读复核
+        var slotProbe = reader.slotForRead(slotId);
+        if (slotProbe == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        var storeProbe = reader.storeForRead(slotProbe.getStoreId());
+        if (storeProbe == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        long merchantId = storeProbe.getMerchantId();
 
-                    if (!"OPEN".equals(slot.getStatus()) || !OrderRules.slotInBookingWindow(now, slot.getStartAt())) {
-                        throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    }
-                    var merchant = reader.merchant(merchantId);
-                    if (merchant == null || !"ACTIVE".equals(merchant.status())
-                            || !"OPEN".equals(store.getStatus())
-                            || Boolean.TRUE.equals(store.getAdmissionPaused())) {
-                        throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    }
-                    if (customer != null) {
-                        if (Boolean.TRUE.equals(customer.blocked())) {
-                            throw new BusinessException(ErrorCode.MERCHANT_BLOCKED);
-                        }
-                        if (customer.bookingRestrictedUntil() != null
-                                && customer.bookingRestrictedUntil().isAfter(now)) {
-                            throw new BusinessException(ErrorCode.BOOKING_RESTRICTED);
-                        }
-                    }
-                    if (reader.outstandingPayment(merchantId, userId) != null) {
-                        throw new BusinessException(ErrorCode.OUTSTANDING_PAYMENT);
-                    }
-                    if (!reader.lockOverlappingOrders(userId, slot.getStartAt(), slot.getEndAt()).isEmpty()) {
-                        throw new BusinessException(ErrorCode.BOOKING_OVERLAP);
-                    }
-                    if (reader.holdCapacity(slotId, merchantId, store.getId()) != 1) {
-                        throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
-                    }
+        reader.lockCustomerUser(userId);
+        reader.ensureMerchantCustomer(merchantId, userId);
+        var customer = reader.lockMerchantCustomer(merchantId, userId);
+        var store = reader.lockStoreConfig(storeProbe.getId(), merchantId);
+        if (store == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        var slot = reader.lockSlotScoped(slotId, merchantId, store.getId());
+        if (slot == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        // 锁内当前时间：时段开始与支付截止都用同一个时间基准
+        LocalDateTime now = reader.lockedNow();
 
-                    // 6.1 卡预约：本人有效卡、整段有效、未冻结/未用完；卡订单无现金应付
-                    String benefitType = input.benefitType();
-                    Long memberCardId = input.memberCardId() == null || input.memberCardId().isBlank()
-                            ? null : Ids.parse(input.memberCardId());
-                    if ("TIME_FEE".equals(benefitType)) {
-                        if (memberCardId != null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-                    } else {
-                        if (memberCardId == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
-                        var card = cards.cardForOwner(memberCardId, userId);
-                        if (card == null || !card.getMerchantId().equals(merchantId)) {
-                            throw new BusinessException(ErrorCode.NOT_FOUND);
-                        }
-                        if (!"ACTIVE".equals(card.getStatus())
-                                || card.getValidFrom() == null || card.getValidTo() == null
-                                || card.getValidFrom().isAfter(slot.getStartAt())
-                                || !card.getValidTo().isAfter(slot.getEndAt())
-                                || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
-                            throw new BusinessException(ErrorCode.STATE_CONFLICT);
-                        }
-                    }
+        if (!"OPEN".equals(slot.getStatus()) || !OrderRules.slotInBookingWindow(now, slot.getStartAt())) {
+            throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        }
+        var merchant = reader.merchant(merchantId);
+        if (merchant == null || !"ACTIVE".equals(merchant.status())
+                || !"OPEN".equals(store.getStatus())
+                || Boolean.TRUE.equals(store.getAdmissionPaused())) {
+            throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        }
+        if (customer != null) {
+            if (Boolean.TRUE.equals(customer.blocked())) {
+                throw new BusinessException(ErrorCode.MERCHANT_BLOCKED);
+            }
+            if (customer.bookingRestrictedUntil() != null
+                    && customer.bookingRestrictedUntil().isAfter(now)) {
+                throw new BusinessException(ErrorCode.BOOKING_RESTRICTED);
+            }
+        }
+        if (reader.outstandingPayment(merchantId, userId) != null) {
+            throw new BusinessException(ErrorCode.OUTSTANDING_PAYMENT);
+        }
+        if (!reader.lockOverlappingOrders(userId, slot.getStartAt(), slot.getEndAt()).isEmpty()) {
+            throw new BusinessException(ErrorCode.BOOKING_OVERLAP);
+        }
+        if (reader.holdCapacity(slotId, merchantId, store.getId()) != 1) {
+            throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
+        }
 
-                    var order = new BookingOrder();
-                    order.setMerchantId(merchantId);
-                    order.setStoreId(store.getId());
-                    order.setUserId(userId);
-                    order.setSlotId(slotId);
-                    order.setOrderNo(OrderRules.orderNo(now));
-                    order.setBenefitType(benefitType);
-                    order.setStartAt(slot.getStartAt());
-                    order.setEndAt(slot.getEndAt());
-                    order.setPayDeadline(OrderRules.payDeadline(now, slot.getStartAt()));
-                    // 金额取该时段价格（4.15 可按时段调价），回退门店默认价；客户端永远不能传入金额
-                    order.setBaseAmountCent("TIME_FEE".equals(benefitType)
-                            ? (slot.getPriceCent() != null ? slot.getPriceCent() : OrderRules.baseAmount(store))
-                            : 0L);
-                    order.setOvertimePriceCent(store.getOvertimePriceCent());
-                    order.setOvertimeCapCent(store.getOvertimeCapCent());
-                    order.setRuleSnapshot(json.valueToTree(OrderRules.ruleSnapshot(store, merchant.name())));
-                    order.setStatus("PENDING_PAYMENT");
-                    order.setCapacityHeld(true);
-                    order.setCancelStage("NONE");
-                    order.setReviewRequired(false);
-                    order.setMemberCardId(memberCardId);
-                    orders.insert(order);
-                    return new IdempotencyService.Outcome<>(201, view(order, store.getName()));
-                });
+        // 6.1 卡预约：本人有效卡、整段有效、未冻结/未用完；卡订单无现金应付
+        String benefitType = input.benefitType();
+        Long memberCardId = input.memberCardId() == null || input.memberCardId().isBlank()
+                ? null : Ids.parse(input.memberCardId());
+        if ("TIME_FEE".equals(benefitType)) {
+            if (memberCardId != null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        } else {
+            if (memberCardId == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+            var card = cards.cardForOwner(memberCardId, userId);
+            if (card == null || !card.getMerchantId().equals(merchantId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            if (!benefitType.equals(card.getCardType()) || !"ACTIVE".equals(card.getStatus())
+                    || card.getValidFrom() == null || card.getValidTo() == null
+                    || card.getValidFrom().isAfter(slot.getStartAt())
+                    || !card.getValidTo().isAfter(slot.getEndAt())
+                    || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            }
+        }
+
+        var order = new BookingOrder();
+        order.setMerchantId(merchantId);
+        order.setStoreId(store.getId());
+        order.setUserId(userId);
+        order.setSlotId(slotId);
+        order.setOrderNo(OrderRules.orderNo(now));
+        order.setBenefitType(benefitType);
+        order.setStartAt(slot.getStartAt());
+        order.setEndAt(slot.getEndAt());
+        order.setPayDeadline(OrderRules.payDeadline(now, slot.getStartAt()));
+        // 金额取该时段价格（4.15 可按时段调价），回退门店默认价；客户端永远不能传入金额
+        order.setBaseAmountCent("TIME_FEE".equals(benefitType)
+                ? (slot.getPriceCent() != null ? slot.getPriceCent() : OrderRules.baseAmount(store))
+                : 0L);
+        order.setOvertimePriceCent(store.getOvertimePriceCent());
+        order.setOvertimeCapCent(store.getOvertimeCapCent());
+        order.setRuleSnapshot(json.valueToTree(OrderRules.ruleSnapshot(store, merchant.name())));
+        order.setStatus("PENDING_PAYMENT");
+        order.setCapacityHeld(true);
+        order.setCancelStage("NONE");
+        order.setReviewRequired(false);
+        order.setMemberCardId(memberCardId);
+        orders.insert(order);
+        return new IdempotencyService.Outcome<>(201, view(order, store.getName()));
     }
 
     @Override
@@ -194,86 +199,72 @@ public class OrderServiceImpl implements OrderService {
         long id = Ids.parse(orderId);
         return idempotency.execute("confirmCardBenefit", "POST",
                 "/api/v1/app/orders/" + id + "/benefit-confirmation", key, Map.of(),
-                OrderViews.OrderConfirmation.class, () -> {
-                    reader.lockCustomerUser(userId);
-                    var order = orders.lockOrderById(id);
-                    if (order == null || !order.getUserId().equals(userId)) {
-                        throw new BusinessException(ErrorCode.NOT_FOUND);
-                    }
-                    if ("RESERVED".equals(order.getStatus())) {
-                        return new IdempotencyService.Outcome<>(200,
-                                new OrderViews.OrderConfirmation(storeView(order), null, true));
-                    }
-                    if (!"PENDING_PAYMENT".equals(order.getStatus())
-                            || !List.of("COUNT_CARD", "MONTH_CARD").contains(order.getBenefitType())
-                            || order.getMemberCardId() == null) {
-                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
-                    }
-                    var card = cards.lockCard(order.getMemberCardId(), userId);
-                    if (card == null || !card.getMerchantId().equals(order.getMerchantId())) {
-                        throw new BusinessException(ErrorCode.NOT_FOUND);
-                    }
-                    LocalDateTime now = reader.lockedNow();
-                    if (!now.isBefore(order.getPayDeadline())) {
-                        throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
-                    }
-                    if (!"ACTIVE".equals(card.getStatus())
-                            || card.getValidFrom() == null || card.getValidTo() == null
-                            || card.getValidFrom().isAfter(order.getStartAt())
-                            || !card.getValidTo().isAfter(order.getEndAt())
-                            || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
-                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
-                    }
-                    String kind = "COUNT_CARD".equals(card.getCardType()) ? "DEBIT" : "COVER";
-                    int delta = "COUNT_CARD".equals(card.getCardType()) ? -1 : 0;
-                    if (delta < 0) {
-                        card.setRemainingCount(card.getRemainingCount() - 1);
-                        cards.updateById(card);
-                    }
-                    var entry = new CardLedger();
-                    entry.setMerchantId(card.getMerchantId());
-                    entry.setUserId(userId);
-                    entry.setMemberCardId(card.getId());
-                    entry.setOrderId(order.getId());
-                    entry.setBusinessKey("ORDER_BENEFIT:" + order.getId());
-                    entry.setKind(kind);
-                    entry.setCountDelta(delta);
-                    entry.setReason("卡预约确认");
-                    cardLedger.insert(entry);
-                    order.setStatus("RESERVED");
-                    order.setConfirmedAt(now);
-                    orders.updateById(order);
-                    refreshVisitWindow(order);
-                    provisionLocalEntry(order);
-                    return new IdempotencyService.Outcome<>(200,
-                            new OrderViews.OrderConfirmation(storeView(order), null, true));
-                });
+                OrderViews.OrderConfirmation.class, () -> confirmCard(id, userId));
     }
 
-    // 支付和取消都在顾客锁内重算。以实际入场订单为起点，空档之后的预约不提前记作使用。
-    private void refreshVisitWindow(BookingOrder changed) {
-        var visit = visits.lockActiveVisit(changed.getUserId(), changed.getStoreId());
-        if (visit == null || changed.getStartAt().isAfter(visit.getAuthorizedEndAt())) return;
-        Long entry = visits.lockEntryOrderId(visit.getId());
-        if (entry == null) return;
-        var last = orders.lockOrderScoped(entry, changed.getMerchantId(), changed.getUserId());
-        if (last == null || !last.getStoreId().equals(changed.getStoreId())) {
+    private IdempotencyService.Outcome<OrderViews.OrderConfirmation> confirmCard(long id, long userId) {
+        reader.lockCustomerUser(userId);
+        var order = orders.lockOrderById(id);
+        if (order == null || !order.getUserId().equals(userId)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        if ("RESERVED".equals(order.getStatus())) {
+            return new IdempotencyService.Outcome<>(200,
+                    new OrderViews.OrderConfirmation(storeView(order), null, true));
+        }
+        if (!"PENDING_PAYMENT".equals(order.getStatus())
+                || !List.of("COUNT_CARD", "MONTH_CARD").contains(order.getBenefitType())
+                || order.getMemberCardId() == null) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
-        Long next;
-        while ((next = visits.nextReserved(changed.getUserId(), changed.getStoreId(), last.getEndAt())) != null) {
-            last = orders.lockOrderScoped(next, changed.getMerchantId(), changed.getUserId());
+        var card = cards.lockCard(order.getMemberCardId(), userId);
+        if (card == null || !card.getMerchantId().equals(order.getMerchantId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
         }
-        if (!last.getId().equals(visit.getLastOrderId())) {
-            visits.extendWindow(visit.getId(), last.getId(), last.getEndAt());
+        LocalDateTime now = reader.lockedNow();
+        if (!now.isBefore(order.getPayDeadline())) {
+            throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
         }
+        if (!"ACTIVE".equals(card.getStatus())
+                || card.getValidFrom() == null || card.getValidTo() == null
+                || card.getValidFrom().isAfter(order.getStartAt())
+                || !card.getValidTo().isAfter(order.getEndAt())
+                || (card.getRemainingCount() != null && card.getRemainingCount() <= 0)) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
+        String kind = "COUNT_CARD".equals(card.getCardType()) ? "DEBIT" : "COVER";
+        int delta = "COUNT_CARD".equals(card.getCardType()) ? -1 : 0;
+        if (delta < 0) {
+            card.setRemainingCount(card.getRemainingCount() - 1);
+            cards.updateById(card);
+        }
+        var entry = new CardLedger();
+        entry.setMerchantId(card.getMerchantId());
+        entry.setUserId(userId);
+        entry.setMemberCardId(card.getId());
+        entry.setOrderId(order.getId());
+        entry.setBusinessKey("ORDER_BENEFIT:" + order.getId());
+        entry.setKind(kind);
+        entry.setCountDelta(delta);
+        entry.setReason("卡预约确认");
+        cardLedger.insert(entry);
+        order.setStatus("RESERVED");
+        order.setConfirmedAt(now);
+        orders.updateById(order);
+        windows.refresh(order);
+        provisionLocalEntry(order);
+        return new IdempotencyService.Outcome<>(200,
+                new OrderViews.OrderConfirmation(storeView(order), null, true));
     }
 
     private void provisionLocalEntry(BookingOrder order) {
-        if (!dev.enabled()) return;
-        for (long device : localEntry.entrances(order)) {
+        if (!dev.enabled() && dev.studioAppId() == null) return;
+        for (long device : localEntry.entrances(order, dev.studioAppId(), dev.enabled())) {
             localEntry.ensureCredential(order, device);
-            if (localEntry.addWindow(order, device) == 1) localEntry.activate(order, device);
+            if (localEntry.addWindow(order, device) == 1) {
+                localEntry.activate(order, device);
+                gateway.ifPresent(adapter -> adapter.grant(device, order.getId()));
+            }
         }
     }
 
@@ -308,49 +299,51 @@ public class OrderServiceImpl implements OrderService {
         var requestBody = channel.equals("MOCK") ? Map.of() : Map.of("channel",channel);
         return idempotency.execute("confirmMockPayment", "POST",
                 "/api/v1/app/orders/" + id + "/mock-payment", key, requestBody, OrderViews.OrderConfirmation.class,
-                () -> {
-                    var probe = orders.selectById(id);
-                    if (probe == null || !probe.getUserId().equals(userId)) {
-                        throw new BusinessException(ErrorCode.NOT_FOUND);
-                    }
-                    reader.lockCustomerUser(userId);
-                    var order = orders.lockOrderScoped(id, probe.getMerchantId(), userId);
-                    if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-                    // 支付边界用锁内 DB 当前时间，与订单行锁串行
-                    LocalDateTime now = reader.lockedNow();
-                    boolean zero = order.getBaseAmountCent() == null || order.getBaseAmountCent() == 0;
-                    if ("PENDING_PAYMENT".equals(order.getStatus())) {
-                        if (!OrderRules.paymentAllowed(now, order.getPayDeadline())) {
-                            throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
-                        }
-                        if (!"TIME_FEE".equals(order.getBenefitType())) {
-                            throw new BusinessException(ErrorCode.STATE_CONFLICT);
-                        }
-                        if (orders.confirmOrder(id, order.getMerchantId(), userId, now) != 1) {
-                            // 行锁内状态已变（并发确认/过期），按最终状态返回或报过期
-                            var current = orders.selectById(id);
-                            if (current != null && List.of("RESERVED", "IN_USE", "FINISHED")
-                                    .contains(current.getStatus())) {
-                                return confirmation(current, zero);
-                            }
-                            throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
-                        }
-                        PaymentRecord payment = zero ? null
-                                : payments.recordOrderFee(order.getMerchantId(), userId, id,
-                                        order.getBaseAmountCent(),channel);
-                        var reloaded = orders.selectById(id);
-                        refreshVisitWindow(reloaded);
-                        provisionLocalEntry(reloaded);
-                        return new IdempotencyService.Outcome<>(200, new OrderViews.OrderConfirmation(
-                                withStoreNames(List.of(reloaded)).get(0),
-                                payment == null ? null : payment(payment), zero));
-                    }
-                    if (List.of("RESERVED", "IN_USE", "FINISHED").contains(order.getStatus())) {
-                        // 换键重复确认：返回原流水，不重复收费
-                        return confirmation(order, zero);
-                    }
-                    throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
-                });
+                () -> charge(id, userId, channel));
+    }
+
+    private IdempotencyService.Outcome<OrderViews.OrderConfirmation> charge(long id, long userId, String channel) {
+        var probe = orders.selectById(id);
+        if (probe == null || !probe.getUserId().equals(userId)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        reader.lockCustomerUser(userId);
+        var order = orders.lockOrderScoped(id, probe.getMerchantId(), userId);
+        if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        // 支付边界用锁内 DB 当前时间，与订单行锁串行
+        LocalDateTime now = reader.lockedNow();
+        boolean zero = order.getBaseAmountCent() == null || order.getBaseAmountCent() == 0;
+        if ("PENDING_PAYMENT".equals(order.getStatus())) {
+            if (!OrderRules.paymentAllowed(now, order.getPayDeadline())) {
+                throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
+            }
+            if (!"TIME_FEE".equals(order.getBenefitType())) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            }
+            if (orders.confirmOrder(id, order.getMerchantId(), userId, now) != 1) {
+                // 行锁内状态已变（并发确认/过期），按最终状态返回或报过期
+                var current = orders.selectById(id);
+                if (current != null && List.of("RESERVED", "IN_USE", "FINISHED")
+                        .contains(current.getStatus())) {
+                    return confirmation(current, zero);
+                }
+                throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
+            }
+            PaymentRecord payment = zero ? null
+                    : payments.recordOrderFee(order.getMerchantId(), userId, id,
+                            order.getBaseAmountCent(),channel);
+            var reloaded = orders.selectById(id);
+            windows.refresh(reloaded);
+            provisionLocalEntry(reloaded);
+            return new IdempotencyService.Outcome<>(200, new OrderViews.OrderConfirmation(
+                    withStoreNames(List.of(reloaded)).get(0),
+                    payment == null ? null : payment(payment), zero));
+        }
+        if (List.of("RESERVED", "IN_USE", "FINISHED").contains(order.getStatus())) {
+            // 换键重复确认：返回原流水，不重复收费
+            return confirmation(order, zero);
+        }
+        throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
     }
 
     private IdempotencyService.Outcome<OrderViews.OrderConfirmation> confirmation(BookingOrder order,
@@ -400,7 +393,7 @@ public class OrderServiceImpl implements OrderService {
                         }
                         case PAID_CANCEL -> {
                             cancellation.start(order, input.reason());
-                            refreshVisitWindow(order);
+                            windows.refresh(order);
                             yield new IdempotencyService.Outcome<>(202, viewReloaded(id));
                         }
                     };
@@ -430,7 +423,11 @@ public class OrderServiceImpl implements OrderService {
                     }
                     var order = orders.lockOrderForAdmin(id, merchantId);
                     if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-                    if (task.getOrderId() != null && !task.getOrderId().equals(id)) {
+                    if (task.getAssigneeAdminId()!=null && task.getAssigneeAdminId()!=adminId)
+                        throw new BusinessException(ErrorCode.FORBIDDEN);
+                    if ((task.getStoreId()!=null && !task.getStoreId().equals(order.getStoreId()))
+                            || (task.getUserId()!=null && !task.getUserId().equals(order.getUserId()))
+                            || (task.getOrderId()!=null && !task.getOrderId().equals(id))) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
                     LocalDateTime now = reader.lockedNow();
@@ -448,7 +445,7 @@ public class OrderServiceImpl implements OrderService {
                         }
                         case "RESERVED" -> {
                             cancellation.start(order, input.reason());
-                            refreshVisitWindow(order);
+                            windows.refresh(order);
                         }
                         case "CANCELLED" -> { /* 已完成：返回当前状态 */ }
                         case "CANCEL_PENDING" ->
@@ -488,7 +485,11 @@ public class OrderServiceImpl implements OrderService {
                     }
                     var order = orders.lockOrderForAdmin(id, merchantId);
                     if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
-                    if (task.getOrderId() != null && !task.getOrderId().equals(id)) {
+                    if (task.getAssigneeAdminId()!=null && task.getAssigneeAdminId()!=adminId)
+                        throw new BusinessException(ErrorCode.FORBIDDEN);
+                    if ((task.getStoreId()!=null && !task.getStoreId().equals(order.getStoreId()))
+                            || (task.getUserId()!=null && !task.getUserId().equals(order.getUserId()))
+                            || (task.getOrderId()!=null && !task.getOrderId().equals(id))) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
                     // Q073：只处理已核实赔付；未使用取消走 6.5/6.9，不用本接口伪造
@@ -564,4 +565,34 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private OffsetDateTime at(LocalDateTime utc) { return utc == null ? null : utc.atOffset(ZoneOffset.UTC); }
+
+    @Override
+    public IdempotencyService.Outcome<OrderViews.Batch> batch(OrderRequests.Batch input, String key) {
+        long user = CurrentIdentity.customer().id();
+        boolean card = !"TIME_FEE".equals(input.benefitType());
+        if (card != "CARD".equals(input.channel()) || card != (input.memberCardId() != null)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        return idempotency.execute("batchBooking","POST","/api/v1/app/orders/batch",key,input,
+                OrderViews.Batch.class, () -> {
+            var result = new java.util.ArrayList<OrderViews.OrderConfirmation>();
+            // 每段保留独立订单、扣款和撤销能力，任一段失败则整批回滚。
+            OrderViews.Order previous = null;
+            for (String slot : input.slotIds()) {
+                var request = new OrderRequests.Create(slot,input.benefitType(),input.memberCardId());
+                var order = reserve(request,user,Ids.parse(slot)).data();
+                if (previous != null && (!previous.storeId().equals(order.storeId())
+                        || !previous.endAt().equals(order.startAt()))) {
+                    throw new BusinessException(ErrorCode.INVALID_TIME_RANGE);
+                }
+                long id = Ids.parse(order.id());
+                result.add((card ? confirmCard(id,user) : charge(id,user,input.channel())).data());
+                previous = order;
+            }
+            long amount=result.stream().mapToLong(r->r.order().baseAmountCent()).sum();
+            if (input.expectedAmountCent()!=null && input.expectedAmountCent()!=amount)
+                throw new BusinessException(ErrorCode.PREVIEW_STALE);
+            return new IdempotencyService.Outcome<>(201,new OrderViews.Batch(result));
+        });
+    }
 }

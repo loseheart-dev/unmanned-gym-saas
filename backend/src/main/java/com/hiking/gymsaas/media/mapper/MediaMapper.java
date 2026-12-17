@@ -28,6 +28,6 @@ public interface MediaMapper {
     @Select("SELECT status FROM merchant WHERE id = #{merchantId}")
     String merchantStatus(long merchantId);
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime lockedNow();
 }

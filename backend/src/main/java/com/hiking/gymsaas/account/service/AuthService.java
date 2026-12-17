@@ -8,7 +8,8 @@ public interface AuthService {
     AuthViews.CustomerToken wechatLogin(AuthRequests.WechatLogin request, String clientAddress);
     AuthViews.CustomerToken devLogin(AuthRequests.DevLogin request, String key, String clientAddress);
     AuthViews.Admin adminMe();
-    AuthViews.CustomerProfile customerMe();
+    AuthViews.MyProfile customerMe();
+    AuthViews.MyProfile updateProfile(String key, AuthRequests.ProfileUpdate request);
     AuthViews.CustomerProfile renameCustomer(String key, AuthRequests.Nickname request);
     AuthViews.CustomerProfile bindPhone(String key, AuthRequests.PhoneBinding request);
     AuthViews.CustomerProfile unbindPhone(String key);

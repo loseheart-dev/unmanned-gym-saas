@@ -86,6 +86,21 @@ class SecurityFoundationTest {
         assertFalse(new DevAccess(local, true, key).enabled());
     }
 
+    @Test
+    void studioDoesNotEnableDevelopmentLoginOrRunUnderProductionProfiles() {
+        var env = new MockEnvironment().withProperty("app.studio.enabled", "true")
+                .withProperty("app.wechat.app-id", "classroom");
+        env.setActiveProfiles("mock-demo");
+        var access = new DevAccess(env, false, "");
+        assertFalse(access.enabled());
+        assertEquals("classroom", access.studioAppId());
+        assertThrows(BusinessException.class, () -> access.verify(""));
+        for (String profile : java.util.List.of("real", "production", "prod")) {
+            env.setActiveProfiles("mock-demo", profile);
+            assertFalse(new DevAccess(env, false, "").studio());
+        }
+    }
+
     private String signed(String issuer, String audience, Instant expires, byte[] key) {
         var claims = JwtClaimsSet.builder().issuer(issuer).audience(List.of(audience)).subject("7")
                 .issuedAt(Instant.now().minusSeconds(5));

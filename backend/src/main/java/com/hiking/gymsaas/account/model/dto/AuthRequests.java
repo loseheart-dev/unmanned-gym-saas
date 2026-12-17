@@ -18,7 +18,14 @@ public final class AuthRequests {
         @Override public String toString() { return "WechatLogin[credentials=REDACTED]"; }
     }
 
-    public record Nickname(@NotBlank @Size(max = 64) String nickname) { }
+    public record Nickname(@NotBlank @Size(max = 64) String nickname) {
+        @Override public String toString() { return "Nickname[REDACTED]"; }
+    }
+
+    public record ProfileUpdate(@Size(max = 64) String nickname, @Size(max = 349551) String avatarData,
+                                Boolean skipProfile) {
+        @Override public String toString() { return "ProfileUpdate[REDACTED]"; }
+    }
     public record PhoneBinding(@NotBlank @Size(max = 512) @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String phoneCode) {
         @Override public String toString() { return "PhoneBinding[credentials=REDACTED]"; }
     }

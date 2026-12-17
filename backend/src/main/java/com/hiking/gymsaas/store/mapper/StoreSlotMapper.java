@@ -51,9 +51,9 @@ public interface StoreSlotMapper extends BaseMapper<StoreSlot> {
                      @Param("now") LocalDateTime now);
 
     /** 时段生成：唯一键防重，重复静默忽略；只补完整小时段，已存在的人工覆盖（4.15）不被覆盖。 */
-    @Insert("INSERT IGNORE INTO store_slot(merchant_id, store_id, start_at, end_at, capacity, reserved_count, "
+    @Insert("INSERT INTO store_slot(merchant_id, store_id, start_at, end_at, capacity, reserved_count, "
             + "price_cent, status) VALUES(#{merchantId}, #{storeId}, #{startAt}, #{endAt}, #{capacity}, 0, "
-            + "#{priceCent}, 'OPEN')")
+            + "#{priceCent}, 'OPEN') ON CONFLICT DO NOTHING")
     int insertIgnore(@Param("merchantId") long merchantId, @Param("storeId") long storeId,
                      @Param("startAt") LocalDateTime startAt, @Param("endAt") LocalDateTime endAt,
                      @Param("capacity") int capacity, @Param("priceCent") long priceCent);

@@ -13,7 +13,7 @@ public interface CardLedgerMapper extends BaseMapper<CardLedger> {
     @Select("""
             SELECT id FROM card_ledger
             WHERE merchant_id=#{merchant} AND user_id=#{user} AND member_card_id=#{card}
-              AND order_id=#{orderId} AND kind=#{kind} FOR SHARE
+              AND order_id=#{orderId} AND kind=#{kind}
             """)
     Long originalBenefit(long merchant, long user, long card, long orderId, String kind);
 }

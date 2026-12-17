@@ -40,6 +40,12 @@ public class AdminUser {
 
     @TableField(value = "permissions", typeHandler = JacksonTypeHandler.class)
     private List<String> permissions;
+    @TableField(value="store_scope",typeHandler=JacksonTypeHandler.class)
+    private List<Long> storeScope;
+    @TableField("custom_role_id")
+    private Long customRoleId;
+    @TableField("removed_at")
+    private LocalDateTime removedAt;
 
     @TableField(value = "status")
     private String status;

@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface MerchantMapper extends BaseMapper<Merchant> {
-    @Select("SELECT id,name,status FROM merchant WHERE id=#{id} FOR UPDATE")
+    @Select("SELECT id,name,status FROM merchant WHERE id=#{id} FOR NO KEY UPDATE")
     Merchant lock(long id);
 
     @Update("UPDATE merchant SET name=#{name} WHERE id=#{id}")

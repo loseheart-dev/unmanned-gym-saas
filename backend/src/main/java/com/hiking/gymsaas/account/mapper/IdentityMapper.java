@@ -10,12 +10,13 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 @InterceptorIgnore(tenantLine = "true")
 public interface IdentityMapper {
-    String ADMIN_COLUMNS = "id, merchant_id, username, password_hash, role, permissions, status, token_version";
+    String ADMIN_COLUMNS = "id, merchant_id, username, password_hash, role, permissions, status, token_version, store_scope";
     String CUSTOMER_COLUMNS = "id, nickname, phone_verified_at, status, token_version";
 
     @Select("SELECT " + ADMIN_COLUMNS + " FROM admin_user WHERE username = #{username}")
-    @Results(id = "adminIdentity", value = @Result(column = "permissions", property = "permissions",
-            typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class))
+    @Results(id = "adminIdentity", value = {@Result(column="store_scope",property="storeScope",typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class),
+            @Result(column = "permissions", property = "permissions",
+            typeHandler = com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class)})
     AdminUser adminByUsername(String username);
 
     @Select("SELECT " + ADMIN_COLUMNS + " FROM admin_user WHERE id = #{id}")
@@ -29,7 +30,7 @@ public interface IdentityMapper {
     @Select("SELECT " + CUSTOMER_COLUMNS + " FROM customer_user WHERE id = #{id}")
     CustomerUser customer(long id);
 
-    @Select("SELECT " + CUSTOMER_COLUMNS + ", wx_app_id, phone_ciphertext FROM customer_user WHERE id = #{id}")
+    @Select("SELECT " + CUSTOMER_COLUMNS + ", wx_app_id, phone_ciphertext, avatar_data, profile_skipped FROM customer_user WHERE id = #{id}")
     CustomerUser customerProfile(long id);
 
     @Select("SELECT " + CUSTOMER_COLUMNS + " FROM customer_user WHERE id = #{id} FOR UPDATE")
@@ -44,7 +45,7 @@ public interface IdentityMapper {
     @Select("SELECT id, name, status FROM merchant WHERE id = #{id}")
     Merchant merchant(long id);
 
-    @Select("SELECT id, name, status FROM merchant WHERE id = #{id} FOR SHARE")
+    @Select("SELECT id, name, status FROM merchant WHERE id = #{id} FOR KEY SHARE")
     Merchant lockMerchant(long id);
 
     @Update("UPDATE admin_user SET token_version = token_version + 1 WHERE id = #{id} AND token_version = #{version} AND status = 'ACTIVE'")
@@ -53,11 +54,16 @@ public interface IdentityMapper {
     @Update("UPDATE customer_user SET token_version = token_version + 1 WHERE id = #{id} AND token_version = #{version} AND status = 'ACTIVE'")
     int logoutCustomer(@Param("id") long id, @Param("version") long version);
 
+    @Update("UPDATE customer_user SET nickname = COALESCE(#{nickname,jdbcType=VARCHAR}, nickname), "
+            + "avatar_data = COALESCE(#{avatar,jdbcType=VARCHAR}, avatar_data), profile_skipped = #{skip} WHERE id = #{id}")
+    void updateProfile(@Param("id") long id, @Param("nickname") String nickname,
+                       @Param("avatar") String avatar, @Param("skip") boolean skip);
+
     @Update("UPDATE customer_user SET nickname = #{nickname} WHERE id = #{id}")
     void renameCustomer(@Param("id") long id, @Param("nickname") String nickname);
 
     @Update("UPDATE customer_user SET phone_ciphertext = #{ciphertext,jdbcType=VARCHAR}, "
-            + "phone_verified_at = IF(#{ciphertext,jdbcType=VARCHAR} IS NULL, NULL, UTC_TIMESTAMP(3)) WHERE id = #{id}")
+            + "phone_verified_at = CASE WHEN CAST(#{ciphertext,jdbcType=VARCHAR} AS text) IS NULL THEN NULL ELSE LOCALTIMESTAMP(3) END WHERE id = #{id}")
     void setCustomerPhone(@Param("id") long id, @Param("ciphertext") String ciphertext);
 
     /** §20.2 手机号登录：按不可逆 HMAC 查找既有主体，不按号段猜测。 */
@@ -65,7 +71,7 @@ public interface IdentityMapper {
     CustomerUser customerByPhoneHmac(@Param("hmac") byte[] hmac);
 
     /** 新手机号创建纯手机号主体；wx_app_id/openid 为空，不自动合并微信账号。 */
-    @Insert("INSERT INTO customer_user(phone_lookup_hmac, phone_verified_at) VALUES(#{hmac}, UTC_TIMESTAMP(3))")
+    @Insert("INSERT INTO customer_user(phone_lookup_hmac, phone_verified_at) VALUES(#{hmac}, LOCALTIMESTAMP(3))")
     int createPhoneCustomer(@Param("hmac") byte[] hmac);
 
     /** §2.7 绑定/解绑同步维护登录索引；解绑传 null 清除。 */

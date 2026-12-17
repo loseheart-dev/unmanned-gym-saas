@@ -18,4 +18,6 @@ public final class OrderViews {
                           String status, OffsetDateTime completedAt) { }
 
     public record OrderConfirmation(Order order, Payment payment, boolean zeroAmount) { }
+
+    public record Batch(java.util.List<OrderConfirmation> items) {}
 }

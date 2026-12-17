@@ -150,12 +150,13 @@ public class ReportServiceImpl implements ReportService {
             long deviceId = ((Number) device.get("id")).longValue();
             String provider = String.valueOf(device.get("provider"));
             long offline = reports.deviceEventCount(deviceId, "OFFLINE", from, to);
-            long online = reports.deviceEventCount(deviceId, "ONLINE", from, to);
-            long observed = offline + online;
-            String onlineRate = observed == 0 ? null
-                    : BigDecimal.valueOf(online).divide(BigDecimal.valueOf(observed), 4, RoundingMode.HALF_UP)
-                    .stripTrailingZeros().toPlainString();
-            all.add(new ReportViews.DeviceHealthItem(day.toString(), String.valueOf(deviceId), onlineRate, null,
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime until = now.isBefore(to) ? now : to;
+            var spans = reports.healthSeconds(deviceId,from,until);
+            long observed = num(spans,"observed");
+            String onlineRate = ratio(num(spans,"online"),observed);
+            String coverage = ratio(observed,Duration.between(from,until).toSeconds());
+            all.add(new ReportViews.DeviceHealthItem(day.toString(), String.valueOf(deviceId), onlineRate, coverage,
                     offline, reports.deviceOperationCount(deviceId, "FAILED", from, to),
                     reports.deviceOperationCount(deviceId, "UNKNOWN", from, to),
                     reports.deviceEventCount(deviceId, "HUMAN_ALARM", from, to), provider));
@@ -179,17 +180,20 @@ public class ReportServiceImpl implements ReportService {
         Map<String, Object> visit = reports.visitStats(merchantId, store, from, to);
         long entered = num(visit, "entered");
         long newCustomers = reports.newCustomerCount(merchantId, store, from, to);
+        var totals=reports.eventTotals(merchantId,store,from,to);
         return new ReportViews.Daily(day.toString(), TIMEZONE, receipt, refund, receipt - refund,
                 num(pay, "booking_receipt"), num(pay, "card_receipt"), num(pay, "overtime_receipt"),
                 reports.createdOrderCount(merchantId, store, from, to), paying,
                 ReportRules.averageReceipt(receipt, paying), entered, newCustomers,
                 Math.max(0, entered - newCustomers), num(visit, "visits"), num(visit, "used_minutes"),
-                num(visit, "open_visits"), "MOCK", at(LocalDateTime.now(ZoneOffset.UTC)), "MOCK",
+                num(visit, "open_visits"), "MOCK", at(LocalDateTime.now(ZoneOffset.UTC)), (String)pay.get("channels"),
                 reports.noShowCount(merchantId, store, from, to),
                 reports.overdueVisitCount(merchantId, store, from, to),
-                reports.resolvedCategoryCount(merchantId, "INFERRED_DEPARTURE", from, to),
-                reports.createdCategoryCount(merchantId, "SUSPECTED_INTRUSION", from, to),
-                reports.lowBatteryCount(merchantId, store, from, to));
+                reports.resolvedCategoryCount(merchantId, store, "INFERRED_DEPARTURE", from, to),
+                reports.createdCategoryCount(merchantId, store, "SUSPECTED_INTRUSION", from, to),
+                reports.lowBatteryCount(merchantId, store, from, to),
+                reports.noShowCustomers(merchantId,store,from,to),reports.failedOpens(merchantId,store,from,to),
+                reports.channels(merchantId,store,from,to),num(totals,"offline"),num(totals,"alarms"));
     }
 
     private Map<String, Object> paymentSummary(long merchantId, Long store, LocalDateTime from,
@@ -206,6 +210,11 @@ public class ReportServiceImpl implements ReportService {
         if (storeId != null && reports.storeExists(merchantId, storeId) == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
+    }
+
+    private String ratio(long amount,long total) {
+        return total <= 0 ? null : BigDecimal.valueOf(amount).divide(BigDecimal.valueOf(total),4,RoundingMode.HALF_UP)
+                .stripTrailingZeros().toPlainString();
     }
 
     private long num(Map<String, Object> row, String key) {

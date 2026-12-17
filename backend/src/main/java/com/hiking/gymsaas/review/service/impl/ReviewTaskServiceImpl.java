@@ -42,9 +42,11 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
     private final BookingOrderMapper orders;
     private final IdempotencyService idempotency;
     private final ObjectMapper json;
+    private final com.hiking.gymsaas.operation.mapper.QueueMapper history;
 
-    public ReviewTaskServiceImpl(ReviewTaskMapper tasks, VisitService visits, BookingOrderMapper orders,
+    public ReviewTaskServiceImpl(com.hiking.gymsaas.operation.mapper.QueueMapper history, ReviewTaskMapper tasks, VisitService visits, BookingOrderMapper orders,
                                  IdempotencyService idempotency, ObjectMapper json) {
+        this.history=history;
         this.tasks = tasks;
         this.visits = visits;
         this.orders = orders;
@@ -75,7 +77,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         long id = Ids.parse(taskId);
         return idempotency.execute("reviewProcessing", "POST",
                 "/api/v1/admin/review-tasks/" + id + "/processing", key, input, ReviewViews.Task.class, () -> {
-                    var task = load(taskId);
+                    var task = lockForAction(taskId);
                     if ("RESOLVED".equals(task.getStatus())) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -90,9 +92,10 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
                     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-                    if (tasks.startProcessing(id, CurrentIdentity.merchantId(), expected, now) != 1) {
+                    if (tasks.startProcessing(CurrentIdentity.admin().id(), id, CurrentIdentity.merchantId(), expected, now) != 1) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
+                    history.history(CurrentIdentity.merchantId(),id,CurrentIdentity.admin().id(),"已受理","门店正在处理",true);
                     return new IdempotencyService.Outcome<>(200, view(load(taskId)));
                 });
     }
@@ -104,7 +107,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         return idempotency.execute("reviewDeparture", "POST",
                 "/api/v1/admin/review-tasks/" + id + "/departure-confirmation", key, input,
                 ReviewViews.DepartureResult.class, () -> {
-                    var task = load(taskId);
+                    var task = lockForAction(taskId);
                     long visitId = Ids.parse(input.visitId());
                     if (task.getVisitId() == null || task.getVisitId() != visitId) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -134,7 +137,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         return idempotency.execute("reviewEntry", "POST",
                 "/api/v1/admin/review-tasks/" + id + "/entry-confirmation", key, input,
                 ReviewViews.EntryResult.class, () -> {
-                    var task = load(taskId);
+                    var task = lockForAction(taskId);
                     long orderId = Ids.parse(input.orderId());
                     if (task.getOrderId() != null && task.getOrderId() != orderId) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -171,7 +174,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         return idempotency.execute("reviewAssociateEvent", "POST",
                 "/api/v1/admin/review-tasks/" + id + "/event-association", key, input,
                 ReviewViews.Task.class, () -> {
-                    var task = load(taskId);
+                    var task = lockForAction(taskId);
                     long merchantId = CurrentIdentity.merchantId();
                     long eventId = Ids.parse(input.eventId());
                     long userId = Ids.parse(input.userId());
@@ -199,7 +202,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         long id = Ids.parse(taskId);
         return idempotency.execute("reviewResolve", "POST",
                 "/api/v1/admin/review-tasks/" + id + "/resolution", key, input, ReviewViews.Task.class, () -> {
-                    var task = load(taskId);
+                    var task = lockForAction(taskId);
                     if ("RESOLVED".equals(task.getStatus())) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -240,6 +243,14 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                 && tasks.visitInStore(merchantId, task.getVisitId()) > 0) {
             throw new BusinessException(ErrorCode.REVIEW_DEPENDENCY);
         }
+    }
+
+    private ReviewTaskEntity lockForAction(String taskId) {
+        var task=tasks.lockForAction(Ids.parse(taskId),CurrentIdentity.merchantId());
+        if (task==null) throw new BusinessException(ErrorCode.NOT_FOUND);
+        if (task.getAssigneeAdminId()!=null && task.getAssigneeAdminId()!=CurrentIdentity.admin().id())
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        return task;
     }
 
     private ReviewTaskEntity load(String taskId) {
@@ -294,7 +305,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                 task.getResolution(),
                 task.getResolvedBy() == null ? null : task.getResolvedBy().toString(),
                 at(task.getResolvedAt()), ReviewRules.summarizeEvidence(task.getEvidence(), 300),
-                at(task.getUpdatedAt()), snapshotId(task.getEvidence()));
+                at(task.getUpdatedAt()), snapshotId(task.getEvidence()), task.getAssigneeAdminId());
     }
 
     private java.time.OffsetDateTime at(LocalDateTime utc) {

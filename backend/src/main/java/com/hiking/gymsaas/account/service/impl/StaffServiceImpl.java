@@ -37,17 +37,19 @@ import org.springframework.stereotype.Service;
 public class StaffServiceImpl implements StaffService {
     private final javax.crypto.SecretKey fingerprintKey;
     private final StaffMapper mapper;
+    private final com.hiking.gymsaas.operation.service.impl.QueueService queue;
     private final PasswordEncoder passwordEncoder;
     private final IdempotencyService idempotency;
     private final AuditService audit;
 
-    public StaffServiceImpl(StaffMapper mapper, PasswordEncoder passwordEncoder,
+    public StaffServiceImpl(com.hiking.gymsaas.operation.service.impl.QueueService queue, StaffMapper mapper, PasswordEncoder passwordEncoder,
                             IdempotencyService idempotency, AuditService audit,
                             @org.springframework.beans.factory.annotation.Value("${app.security.jwt-secret}")
                             String encodedKey) {
         this.fingerprintKey = new javax.crypto.spec.SecretKeySpec(
                 java.util.Base64.getDecoder().decode(encodedKey), "HmacSHA256");
         this.mapper = mapper;
+        this.queue = queue;
         this.passwordEncoder = passwordEncoder;
         this.idempotency = idempotency;
         this.audit = audit;
@@ -57,6 +59,7 @@ public class StaffServiceImpl implements StaffService {
     @PreAuthorize("hasRole('ADMIN')")
     public PageResult<StaffViews.Staff> list(PageQuery query, String status) {
         var filter = new LambdaQueryWrapper<AdminUser>()
+                .isNull(AdminUser::getRemovedAt)
                 .eq(status != null && !status.isBlank(), AdminUser::getStatus, status)
                 .orderByAsc(AdminUser::getId);
         var page = mapper.selectPage(query.toPage(), filter);
@@ -119,6 +122,7 @@ public class StaffServiceImpl implements StaffService {
                     }
                     List<String> permissions = StaffRules.ROLE_ADMIN.equals(input.role())
                             ? List.of() : List.copyOf(input.permissions());
+                    queue.release(id);
                     if (mapper.updateRole(id, input.role(), toJsonArray(permissions)) != 1) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -150,6 +154,7 @@ public class StaffServiceImpl implements StaffService {
                     if (disablesActiveAdmin && activeAdmins.size() <= 1) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
+                    if ("DISABLED".equals(input.status())) queue.release(id);
                     if (mapper.updateStatus(id, input.status()) != 1) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }

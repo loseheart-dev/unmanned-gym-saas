@@ -53,7 +53,11 @@ public class IdentityServiceImpl implements IdentityService {
         var permissions = user.getPermissions() == null ? List.<String>of()
                 : user.getPermissions().stream().filter(PERMISSIONS::contains).distinct().sorted().toList();
         return new Identity(Identity.Type.ADMIN, user.getId(), user.getMerchantId(),
-                user.getTokenVersion(), user.getRole(), permissions);
+                user.getTokenVersion(), user.getRole(), permissions, parseScope(user.getStoreScope()));
+    }
+
+    private static List<Long> parseScope(List<?> raw) {
+        return raw==null ? null : raw.stream().map(v->Long.valueOf(v.toString())).toList();
     }
 
     private static void fail() { throw new BusinessException(ErrorCode.UNAUTHENTICATED); }

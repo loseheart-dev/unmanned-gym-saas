@@ -81,6 +81,7 @@ public class PaidCancellation {
         if (booking.releaseCapacity(order.getSlotId(),merchant,order.getStoreId())!=1) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
+        orders.postCredit(merchant,id);
         targets.resolveTasks(id,merchant,order.getCancelReason(),now);
     }
 

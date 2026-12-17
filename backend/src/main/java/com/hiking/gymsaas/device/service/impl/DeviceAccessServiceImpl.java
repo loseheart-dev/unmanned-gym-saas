@@ -25,6 +25,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
+import com.hiking.gymsaas.device.service.DeviceGateway;
+import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -38,6 +40,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class DeviceAccessServiceImpl implements DeviceAccessService {
+    private final Optional<DeviceGateway> gateway;
     private final AccessMapper mapper;
     private final DeviceOperationMapper operations;
     private final IdempotencyService idempotency;
@@ -46,7 +49,8 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
 
     public DeviceAccessServiceImpl(AccessMapper mapper, DeviceOperationMapper operations,
                                    IdempotencyService idempotency, ObjectMapper json,
-                                   com.hiking.gymsaas.visit.service.VisitService visits) {
+                                   com.hiking.gymsaas.visit.service.VisitService visits, Optional<DeviceGateway> gateway) {
+        this.gateway = gateway;
         this.visits = visits;
         this.mapper = mapper;
         this.operations = operations;
@@ -250,6 +254,10 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
 
     private void applyMockScenario(DeviceOperation operation, Device device, LocalDateTime now) {
         if (!"MOCK".equals(device.getProvider())) return;
+        if (gateway.isPresent()) {
+            gateway.get().open(device.getId(), operation.getId());
+            return;
+        }
         switch (device.getMockScenario() == null ? "SUCCESS" : device.getMockScenario()) {
             case "SUCCESS" -> {
                 if (operations.markSucceeded(operation.getId(), now, now, "{\"mock\":\"SUCCESS\"}") != 1)

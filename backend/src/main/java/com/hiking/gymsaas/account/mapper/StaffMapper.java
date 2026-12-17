@@ -19,14 +19,15 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface StaffMapper extends BaseMapper<AdminUser> {
 
-    String COLUMNS = "id, merchant_id, username, role, permissions, status, token_version, created_at";
+    String COLUMNS = "id, merchant_id, username, role, permissions, status, token_version, created_at, store_scope, custom_role_id";
 
-    @Select("SELECT " + COLUMNS + " FROM admin_user WHERE id = #{id}")
-    @Results(id = "staffRow", value = @Result(column = "permissions", property = "permissions",
-            typeHandler = JacksonTypeHandler.class))
+    @Select("SELECT " + COLUMNS + " FROM admin_user WHERE removed_at IS NULL AND id = #{id}")
+    @Results(id = "staffRow", value = {@Result(column="store_scope",property="storeScope",typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class),
+            @Result(column = "permissions", property = "permissions",
+            typeHandler = JacksonTypeHandler.class)})
     AdminUser tenantStaff(long id);
 
-    @Select("SELECT " + COLUMNS + " FROM admin_user WHERE id = #{id} FOR UPDATE")
+    @Select("SELECT " + COLUMNS + " FROM admin_user WHERE removed_at IS NULL AND id = #{id} FOR UPDATE")
     @ResultMap("staffRow")
     AdminUser lockStaff(long id);
 
@@ -35,7 +36,7 @@ public interface StaffMapper extends BaseMapper<AdminUser> {
     @ResultMap("staffRow")
     List<AdminUser> lockActiveAdmins();
 
-    @Update("UPDATE admin_user SET role = #{role}, permissions = CAST(#{permissions} AS JSON), "
+    @Update("UPDATE admin_user SET role = #{role}, custom_role_id=NULL, store_scope=CASE WHEN #{role}='ADMIN' THEN NULL ELSE store_scope END, permissions = CAST(#{permissions} AS JSONB), "
             + "token_version = token_version + 1 WHERE id = #{id}")
     int updateRole(@Param("id") long id, @Param("role") String role, @Param("permissions") String permissions);
 

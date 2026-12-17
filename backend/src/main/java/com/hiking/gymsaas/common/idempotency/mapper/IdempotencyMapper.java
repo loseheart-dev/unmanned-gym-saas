@@ -10,7 +10,7 @@ import org.apache.ibatis.annotations.*;
 public interface IdempotencyMapper {
     @Insert("INSERT INTO api_request(principal_type,principal_id,operation,idempotency_key,request_hash) "
             + "VALUES(#{principalType},#{principalId},#{operation},#{idempotencyKey},#{requestHash})")
-    @Options(useGeneratedKeys = true, keyProperty = "id")
+    @Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
     int claim(ApiRequest request);
 
     @Update("UPDATE api_request SET http_status=#{httpStatus},result_snapshot=#{resultSnapshot,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler} "

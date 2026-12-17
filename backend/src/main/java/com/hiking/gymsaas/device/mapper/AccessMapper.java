@@ -43,7 +43,7 @@ public interface AccessMapper {
         WHERE c.store_id=#{store} AND c.user_id=#{user} AND (#{device,jdbcType=BIGINT} IS NULL OR c.device_id=#{device,jdbcType=BIGINT})
           AND c.observed_status='ACTIVE' AND c.observed_generation=c.generation
           AND w.valid_from<=#{at} AND w.valid_to>#{at}
-          AND JSON_CONTAINS(w.basis_order_ids,JSON_QUOTE(CAST(#{orderId} AS CHAR)))
+          AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT))
         ORDER BY c.id LIMIT 1 FOR SHARE
         """)
     AccessCredential activeGrant(long store,long user,long orderId,Long device,java.time.LocalDateTime at);
@@ -51,7 +51,7 @@ public interface AccessMapper {
     @Select("SELECT id FROM customer_user WHERE id=#{id} FOR UPDATE")
     Long lockCustomer(long id);
 
-    @Select("SELECT capacity FROM store WHERE id=#{store} AND status='OPEN' AND admission_paused=0 FOR UPDATE")
+    @Select("SELECT capacity FROM store WHERE id=#{store} AND status='OPEN' AND admission_paused=FALSE FOR UPDATE")
     Integer lockOpenStore(long store);
 
     @Select("SELECT id FROM visit_session WHERE store_id=#{store} AND status='IN_STORE' ORDER BY id FOR UPDATE")
@@ -63,7 +63,7 @@ public interface AccessMapper {
     @Select("""
         SELECT id FROM device_operation WHERE user_id=#{user} AND store_id<>#{store} AND action='OPEN'
           AND entry_visit_guard IS NULL AND (status='UNKNOWN' OR
-           (status IN ('PENDING','RUNNING') AND request_summary->>'$.startVisitOnSuccess'='true'))
+           (status IN ('PENDING','RUNNING') AND request_summary->>'startVisitOnSuccess'='true'))
         ORDER BY id LIMIT 1 FOR UPDATE
         """)
     Long otherPendingEntry(long user,long store);
@@ -71,7 +71,7 @@ public interface AccessMapper {
     @Select("""
         SELECT id FROM device_operation WHERE action='OPEN' AND store_id=#{store} AND order_id<>#{orderId}
         AND entry_visit_guard IS NULL AND (status IN ('PENDING','RUNNING','UNKNOWN') OR
-           (status='SUCCEEDED' AND executed_at>UTC_TIMESTAMP(3)-INTERVAL 5 MINUTE)) ORDER BY id FOR UPDATE
+           (status='SUCCEEDED' AND executed_at>LOCALTIMESTAMP(3)-INTERVAL '5 MINUTE')) ORDER BY id FOR UPDATE
         """)
     List<Long> pendingOpen(long store,long orderId);
 
@@ -87,7 +87,7 @@ public interface AccessMapper {
     BookingOrder lockOrder(@Param("orderId") long orderId, @Param("userId") long userId);
 
     /** 锁内当前时间（DB UTC），统一门禁判定时间基准。 */
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     java.time.LocalDateTime lockedNow();
 
     /** 只读订单（详情/状态视图用，不加锁）。 */
@@ -96,7 +96,7 @@ public interface AccessMapper {
     BookingOrder orderForRead(long orderId);
     /** 同门店已支付有效订单，用于连续通行窗口（Q040/Q041）。 */
     @Select("SELECT id, start_at, end_at FROM booking_order WHERE user_id = #{userId} AND store_id = #{storeId} "
-            + "AND status IN ('RESERVED','IN_USE') AND capacity_held = 1 ORDER BY start_at, id")
+            + "AND status IN ('RESERVED','IN_USE') AND capacity_held = TRUE ORDER BY start_at, id")
     List<BookingOrder> activePaidOrders(@Param("userId") long userId, @Param("storeId") long storeId);
 
     /** 同订单未决/已成功的 OPEN 任务：直接返回，不因换幂等键重复开门（Q059）。 */
@@ -139,7 +139,7 @@ public interface AccessMapper {
     /** 订单相关凭证（Q047/Q087）：basis_order_ids 含该订单的窗口对应的凭证。 */
     @Select("SELECT DISTINCT c.* FROM access_credential c JOIN credential_window w ON w.credential_id = c.id "
             + "WHERE c.merchant_id = #{merchantId} AND c.store_id = #{storeId} AND c.user_id = #{userId} "
-            + "AND JSON_CONTAINS(w.basis_order_ids, JSON_QUOTE(CAST(#{orderId} AS CHAR))) ORDER BY c.id")
+            + "AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT)) ORDER BY c.id")
     List<AccessCredential> credentialsForOrder(@Param("orderId") long orderId, @Param("merchantId") long merchantId,
                                                @Param("storeId") long storeId, @Param("userId") long userId);
 
