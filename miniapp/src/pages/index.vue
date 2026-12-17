@@ -1,11 +1,16 @@
 <script setup>
+import {support} from '../support.mjs'
+import {selectRange,bundle} from '../experience.mjs'
+const unread=ref(false),batchSize=ref(1)
+import ProfileEditor from '../components/ProfileEditor.vue'
 import MemberPass from '../components/MemberPass.vue'
 import MemberLink from '../components/MemberLink.vue'
 import {cardState,covers,trainingSummary} from '../member.mjs'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import { venueInfo,extensionSlot,available,range,timerState,cancellation,benefit,chargeLabel,prepayment } from '../experience.mjs'
 import { collect } from '../history.mjs'
-import { ref, computed } from 'vue'
+import { enrolledMode, authenticateDoor } from '../soter.mjs'
+import { ref, computed, watch } from 'vue'
 import { onShow,onHide,onUnload,onPullDownRefresh } from '@dcloudio/uni-app'
 import { base,request as api,token,save,demo,localMember,localLogin } from '../api'
 import { dateKey,stamp,hm,money,clock } from '../time.mjs'
@@ -23,14 +28,34 @@ const wait=computed(()=>Math.max(0,Math.ceil((until.value-now.value)/1000)))
 const stores=ref([]),store=ref({}),details=ref({}),slots=ref([]),day=ref(dateKey()),last=ref(''),slot=ref({})
 const orders=ref([]),order=ref({}),visits=ref([]),visit=ref({}),bill=ref({}),op=ref({}),access=ref({})
 const cards=ref([]),card=ref({}),wallet=ref({}),products=ref([]),channel=ref('MOCK'),merchant=ref('')
-const rows=ref([]),source=ref(''),profile=ref({}),nickname=ref(''),reason=ref(''),progress=ref('')
+const rows=ref([]),source=ref(''),profile=ref({}),editor=ref(''),reason=ref(''),progress=ref('')
 const next=computed(()=>orders.value.filter(o=>['RESERVED','PENDING_PAYMENT'].includes(o.status)&&Date.parse(o.endAt)>now.value).sort((a,b)=>Date.parse(a.startAt)-Date.parse(b.startAt))[0])
 const current=computed(()=>visits.value.find(v=>v.status==='IN_STORE'))
-const usable=computed(()=>cards.value.filter(c=>covers(c,store.value.merchantId,slot.value,now.value)))
+const usable=computed(()=>cards.value.filter(c=>covers(c,store.value.merchantId,slot.value,now.value)&&(c.remainingCount==null||c.remainingCount>=(slot.value.slotIds?.length||1))))
 const preferred=ref(null),refundOpen=ref(false),faceStatus=ref('')
 const ledgerTitle=computed(()=>source.value==='/payments'?'交易记录':source.value==='/wallet/ledger'?'余额流水':'使用记录')
 const month=computed(()=>dateKey(now.value).slice(0,7))
-const initial=computed(()=>Array.from(profile.value.nickname||"M")[0])
+const initial=computed(()=>Array.from(profile.value.nickname?.trim()||'M')[0])
+let checkedProfile=false
+async function loadProfile(){
+  profile.value=await api('/me')
+  if(!checkedProfile && !demo && profile.value.needsProfile) editor.value='welcome'
+  checkedProfile=true
+}
+function editProfile(){
+  if(!busy.value) editor.value='edit'
+}
+function profileSaved(value,skipped){
+  profile.value=value
+  editor.value=''
+  if(!skipped) notice('资料已保存')
+}
+function expired(){
+  editor.value=''
+  profile.value={}
+  page.value='login'
+  error.value='登录已过期，请重新登录'
+}
 const summary=computed(()=>trainingSummary(visits.value,month.value))
 const lastMinutes=computed(()=>summary.value.latest?Math.round((Date.parse(summary.value.latest.exitAt)-Date.parse(summary.value.latest.entryAt))/60000):0)
 const reservationStatus=computed(()=>{
@@ -62,8 +87,8 @@ const canNavigate=computed(()=>details.value.latitude!=null&&details.value.longi
 const renewal=computed(()=>extensionSlot(visit.value,slots.value,now.value,details.value.admissionPaused))
 const days=computed(()=>Array.from({length:7},(_,i)=>dateKey(now.value+i*86400000)).filter(d=>!last.value||d<=last.value))
 const merchants=computed(()=>stores.value.filter((s,i,a)=>a.findIndex(x=>x.merchantId===s.merchantId)===i))
-const selected=ref(''), help=ref(false)
-const chosen=computed(()=>slots.value.find(s=>s.id===selected.value))
+const selected=ref([])
+const chosen=computed(()=>bundle(slots.value,selected.value))
 const upcoming=computed(()=>slots.value.filter(s=>Date.parse(s.startAt)>now.value))
 const firstFree=computed(()=>upcoming.value.find(s=>available(s,now.value)))
 const training=computed(()=>timerState((page.value==='today'?current.value:visit.value)?.authorizedEndAt,now.value))
@@ -72,7 +97,7 @@ const timeline=computed(()=>{
   return end>start?Math.min(100,Math.max(0,(now.value-start)*100/(end-start))):0
 })
 const activeCard=computed(()=>cards.value.find(c=>c.id===channel.value))
-const priceText=computed(()=>order.value.id?benefit(order.value):activeCard.value?benefit({benefitType:activeCard.value.cardType}):money(slot.value.priceCent))
+const priceText=computed(()=>order.value.id?benefit(order.value):activeCard.value?(activeCard.value.cardType==='COUNT_CARD'?'扣 '+(slot.value.slotIds?.length||1)+' 次':'月卡覆盖'):money(slot.value.priceCent))
 const mayCancel=o=>o.status==='PENDING_PAYMENT'||(o.status==='RESERVED'&&Date.parse(o.startAt)>now.value)
 const countdown=o=>{
   const minutes=Math.ceil((Date.parse(o.startAt)-now.value)/60000)
@@ -93,7 +118,7 @@ function navigate(){
 }
 function chooseSlot(s){
   if(!available(s,Date.now())||details.value.admissionPaused)return
-  selected.value=s.id
+  selected.value=selectRange(slots.value,selected.value,s,Date.now())
 }
 function confirmSlot(s){
   if(!s||!available(s,Date.now())||details.value.admissionPaused)return notice('时段已不可约，请刷新')
@@ -109,7 +134,7 @@ async function run(fn){
   busy.value=true
   error.value=''
   try {await fn()} catch(e){
-    if(!token()) page.value='login'
+    if(!token()) expired()
     error.value=e.message||e.errMsg||'操作未完成'
     uni.pageScrollTo({scrollTop:0,duration:0})
   } finally {busy.value=false}
@@ -125,7 +150,7 @@ const phoneEnabled=__VITE_PHONE_BINDING__==='true'
 function linkPhone(code){
   if(!code){notice('未获得手机号授权');return}
   run(async()=>{
-    profile.value=await api('/me/phone-binding',{phoneCode:code})
+    Object.assign(profile.value,await api('/me/phone-binding',{phoneCode:code}))
     notice('已绑定')
   })
 }
@@ -141,8 +166,8 @@ function conceal(){
 function reveal(){
   run(async()=>{
     const c=passwordCredential.value
-    if(!c||!await ask('查看临时密码','请确认周围安全，密码将在 15 秒内自动隐藏。')) return
-    const result=await api('/access-credentials/'+c.id+'/secret',{})
+    if((!c&&!studioEnabled)||!await ask('查看临时密码','请确认周围安全，密码将在 15 秒内自动隐藏。')) return
+    const result=await api(c?'/access-credentials/'+c.id+'/secret':'/orders/'+order.value.id+'/studio-password',{})
     const ttl=Math.min(15000,Date.parse(result.validTo)-Date.now())
     if(page.value!=='door'||!visible||!(ttl>0)||!result.password) return
     password.value=result.password
@@ -152,7 +177,7 @@ function reveal(){
 function changeDate(e){run(()=>loadSlots(e.detail.value))}
 async function loadSlots(d){
   slots.value=[]
-  selected.value=''
+  selected.value=[]
   day.value=d
   const r=await api('/stores/'+store.value.id+'/slots?date='+d)
   last.value=r.lastBookableDate
@@ -167,7 +192,8 @@ async function show(p){
   conceal()
   if(!['eligible','venue','confirm'].includes(p))preferred.value=null
   page.value=p
-  help.value=false
+  if(p==='me'||p==='profile'||(p==='today'&&!checkedProfile)) await loadProfile()
+  if(tabs[p])unread.value=await api('/messages').then(rows=>rows.some(x=>x.unread)).catch(()=>false)
   uni.pageScrollTo({scrollTop:0,duration:0})
   if(['today','venues','cards'].includes(p)) stores.value=await all('/stores')
   if(p==='today'){
@@ -220,7 +246,7 @@ async function show(p){
   }
   if(p==='ledger') rows.value=await all(source.value)
   if(['door','paid','cancel'].includes(p)){
-    order.value=await api('/orders/'+order.value.id)
+    if(p!=='paid'||batchSize.value===1)order.value=await api('/orders/'+order.value.id)
     if(p==='door'&&order.value.status!=='RESERVED'){page.value='orders';orders.value=await all('/orders');return}
     if(p!=='cancel') access.value=await api('/orders/'+order.value.id+'/access')
   }
@@ -239,15 +265,11 @@ async function show(p){
       await loadSlots(dateKey(visit.value.authorizedEndAt))
     }
   }
-  if(p==='me'||p==='profile'){
-    profile.value=await api('/me')
-    nickname.value=profile.value.nickname||''
-  }
 }
 function go(p,item){
   run(async()=>{
     if(p==='venue'){store.value=item||store.value;day.value=dateKey();last.value=''}
-    if(p==='confirm'){extending.value=page.value==='session';cards.value=[];wallet.value={};slot.value=item;order.value={};channel.value='MOCK'}
+    if(p==='confirm'){batchSize.value=1;extending.value=page.value==='session';cards.value=[];wallet.value={};slot.value=item;order.value={};channel.value='MOCK'}
     if(p==='cancel'||p==='door'){order.value=item;reason.value='';op.value={};access.value={}}
     if(p==='session'||p==='bill'){visit.value=item;bill.value={};order.value={}}
     if(p==='eligible'){origin.value=page.value;preferred.value=item}
@@ -267,6 +289,18 @@ async function previewScreen(){
   store.value=(await all('/stores'))[0]
   order.value=example.order
   visit.value=example.data.visits[0]||{}
+  if(['cases','messages','FAULT','SOS','APPEAL','detail'].includes(name)){
+    await show('today')
+    support(name,{storeId:1,...(name==='APPEAL'?{visitId:401}:name==='detail'?{id:1}:{})})
+    return
+  }
+  if(name==='continuous'){
+    day.value=dateKey(Date.now()+86400000)
+    await show('venue')
+    selected.value=slots.value.slice(7,9).map(x=>x.id)
+    uni.pageScrollTo({scrollTop:350,duration:0})
+    return
+  }
   if(name==='confirm'){
     order.value={}
     details.value=await api('/stores/1')
@@ -279,7 +313,7 @@ async function previewScreen(){
 // #endif
 let timer
 let visible=false
-function stop(){visible=false;conceal();clearInterval(timer)}
+function stop(){cancelPair();visible=false;conceal();clearInterval(timer)}
 onHide(stop)
 onUnload(stop)
 onShow(()=>{
@@ -294,10 +328,11 @@ onShow(()=>{
     return
   }
   // #endif
+  if(editor.value)return
   if(chosenProduct){const product=chosenProduct;chosenProduct=null;purchase(product);return}
   if(tabs[page.value]||page.value==='session') run(()=>show(page.value))
 })
-onPullDownRefresh(()=>run(()=>show(page.value)).finally(()=>uni.stopPullDownRefresh()))
+onPullDownRefresh(()=>editor.value?uni.stopPullDownRefresh():run(()=>show(page.value)).finally(()=>uni.stopPullDownRefresh()))
 function sendCode(){
   run(async()=>{
     if(!/^1[3-9]\d{9}$/.test(phone.value)) throw Error('请输入 11 位手机号')
@@ -321,6 +356,8 @@ function login(member=false){
       result=await api('/auth/wechat-login',{code})
     }
     save(result.accessToken)
+    profile.value={}
+    checkedProfile=false
     sms.value=phone.value=challenge.value=''
     await show('today')
   })
@@ -337,16 +374,10 @@ function bind(){
   run(async()=>{
     if(!profile.value.phoneVerified) return
     if(profile.value.phoneVerified && !await ask('解绑手机号','确认解除当前绑定？','确认解绑')) return
-    profile.value=await api('/me/phone-binding',{},'DELETE')
+    Object.assign(profile.value,await api('/me/phone-binding',{},'DELETE'))
   })
 }
-function rename(){
-  run(async()=>{
-    if(!nickname.value.trim()) throw Error('请输入昵称')
-    profile.value=await api('/me',{nickname:nickname.value.trim()},'PATCH')
-    notice('已保存')
-  })
-}
+
 function pay(pending){
   run(async()=>{
     const renew=!pending&&extending.value
@@ -368,6 +399,14 @@ function pay(pending){
       if(!['WALLET','MOCK'].includes(channel.value)&&!usable.value.some(c=>c.id===channel.value)) throw Error('请重新选择支付方式')
       const c=usable.value.find(x=>x.id===channel.value)
       const data=c?{benefitType:c.cardType,memberCardId:c.id}:{benefitType:'TIME_FEE'}
+      if(slot.value.slotIds?.length>1){
+        if(channel.value!=='MOCK'&&!await ask('确认连续预约',slot.value.slotIds.length+' 个时段，'+priceText.value))return
+        const result=await api('/orders/batch',{slotIds:slot.value.slotIds,...data,channel:c?'CARD':channel.value,expectedAmountCent:c?0:slot.value.priceCent})
+        batchSize.value=result.items.length
+        order.value={...result.items[0].order,endAt:result.items[result.items.length-1].order.endAt,baseAmountCent:c?0:slot.value.priceCent}
+        await show('paid')
+        return
+      }
       order.value=await api('/orders',{slotId:slot.value.id,...data})
     }
     const o=order.value
@@ -395,20 +434,77 @@ function cancel(){
   })
 }
 async function poll(){
-  for(let i=0;i<8 && !op.value.canConfirmEntry && !op.value.retryAllowed;i++){
-    await new Promise(resolve=>setTimeout(resolve,1200))
-    op.value=await api('/device-operations/'+op.value.id)
+  const id=op.value.id
+  for(let i=0;i<10 && !op.value.canConfirmEntry && !op.value.retryAllowed && !op.value.visitId;i++){
+    if(!id||page.value!=='door'||!visible)return
+    await new Promise(resolve=>setTimeout(resolve,800))
+    if(id!==op.value.id||page.value!=='door'||!visible)return
+    const result=await api('/device-operations/'+id)
+    if(id!==op.value.id||page.value!=='door'||!visible)return
+    op.value=result
+    if(['UNKNOWN','FAILED','SUPERSEDED'].includes(result.status)||result.autoEntryState==='REVIEW_REQUIRED')break
+  }
+  if(op.value.visitId&&page.value==='door'&&visible){
+    visit.value={id:op.value.visitId}
+    await show('session')
   }
 }
-function scan(){
+const studioEnabled=__VITE_CAMERA_STUDIO__==='1'&&!demo
+// #ifdef H5
+import {readGate} from '../readGate.mjs'
+// #endif
+const mode=ref(''),pair=ref('')
+let nativeAuth
+// #ifdef MP-WEIXIN
+nativeAuth=wx
+// #endif
+watch(page,async p=>{
+  if(p!=='door') cancelPair()
+  else mode.value=await enrolledMode(nativeAuth)
+})
+function cancelPair(){pair.value=''}
+async function openFromFace(){
+  if(!await ask('授权本次刷脸入场','在门禁端录入人脸，仅在该浏览器内存中比对，最长保存 3 分钟。匹配后自动开门并开始计时。'))return
+  const id=order.value.id
+  const path='/orders/'+id
+  const {code}=await api(path+'/studio-pair',{})
+  if(page.value!=='door'||id!==order.value.id||!visible)return
+  pair.value=code
+  try{
+    while(pair.value===code){
+      await new Promise(resolve=>setTimeout(resolve,1250))
+      if(pair.value!==code)return
+      const {scanCode}=await api(path+'/studio-result',{code})
+      if(pair.value!==code)return
+      if(!scanCode)continue
+      op.value=await api(path+'/open-requests',{scanCode,startVisitOnSuccess:true})
+      await poll()
+      if(page.value==='door'&&!op.value.visitId)throw Error(op.value.message||'请查询开门结果')
+      return
+    }
+  }finally{cancelPair()}
+}
+function scan(verify=false){
   run(async()=>{
-    const scanCode=demo?'demo':localMember?JSON.parse(__VITE_MONO_ENTRANCES__||'{}')[order.value.storeId]:
-      (await uni.scanCode({onlyFromCamera:true})).result.trim()
+    let imageCode
+    // #ifdef H5
+    if(verify==='image'){
+      imageCode=await readGate()
+      if(!imageCode)return
+    }
+    // #endif
+    const scanCode=imageCode||(demo?'demo':localMember?JSON.parse(__VITE_MONO_ENTRANCES__||'{}')[order.value.storeId]:
+      (await uni.scanCode({onlyFromCamera:true})).result.trim())
     if(!scanCode)throw Error('未找到该门店的入口，请联系门店')
     if(!/^[A-Za-z0-9_-]+$/.test(scanCode)) throw Error('请扫描门店入口码')
     const point=await api('/access-points/'+encodeURIComponent(scanCode))
     if(!demo && point.storeId!==order.value.storeId) throw Error('该入口与预约门店不符')
-    op.value=await api('/orders/'+order.value.id+'/open-requests',{scanCode})
+    const path='/orders/'+order.value.id
+    if(verify===true){
+      const {challenge}=await api(path+'/soter/challenge',{scanCode})
+      const proof=await authenticateDoor(nativeAuth,mode.value,challenge)
+      op.value=await api(path+'/soter/open',{scanCode,...proof})
+    }else op.value=await api(path+'/open-requests',{scanCode})
     await poll()
   })
 }
@@ -466,7 +562,7 @@ function cardAction(action){
 <view class="shell" :class="{login:page==='login'}">
   <view class="flex head" v-if="tabs[page]">
     <view class="brand"><text class="mark"/> MONO</view>
-    <text class="muted">{{stamp(now).slice(0,5).replace('-',' / ')}}</text>
+    <view class="flex"><text class="muted">{{stamp(now).slice(0,5).replace('-',' / ')}}</text><view role="button" aria-label="消息中心" class="bell" @tap="support('messages')"><uni-icons type="notification" color="#eee" :size="22"/><view v-if="unread" class="unread"/></view></view>
   </view>
   <view class="flex head" v-else-if="page!=='login'">
     <view class="back" @tap="back" aria-label="返回" role="button"><uni-icons type="back" color="#fafafa" :size="22"/></view>
@@ -573,14 +669,14 @@ function cardAction(action){
     </view>
     <view v-if="details.admissionPaused" class="warning">{{details.pauseReason||'暂停入场'}}</view>
     <view v-if="!upcoming.length&&!busy&&!error" class="empty">当日无可约时段</view>
-    <view v-if="upcoming.length" class="flex muted"><text>选择时段</text><text>余位 / 容量</text></view>
+    <view v-if="upcoming.length" class="flex muted"><text>可连续选择相邻时段</text><text>余位 / 容量</text></view>
     <view class="grid">
-      <view v-for="s in upcoming" :key="s.id" class="tile" :class="{off:!available(s,now)||details.admissionPaused,picked:s.id===selected}" @tap="chooseSlot(s)">
+      <view v-for="s in upcoming" :key="s.id" class="tile" :class="{off:!available(s,now)||details.admissionPaused,picked:selected.includes(s.id)}" @tap="chooseSlot(s)">
         <view>{{range(s.startAt,s.endAt)}}</view>
         <view class="flex muted"><text>{{money(s.priceCent)}}</text>{{details.admissionPaused?'暂停':!available(s,now)?(s.remaining?'不可约':'已满'):s.remaining+' / '+s.capacity}}</view>
       </view>
     </view>
-    <view class="dock flex"><view class="grow">{{chosen?range(chosen.startAt,chosen.endAt):'请选择时段'}}<view class="muted">{{chosen?money(chosen.priceCent):day}}</view></view>
+    <view class="dock flex"><view class="grow">{{chosen?range(chosen.startAt,chosen.endAt):'请选择时段'}}<view class="muted">{{chosen?selected.length+' 段 · '+money(chosen.priceCent):day}}</view></view>
       <button class="small" :disabled="!chosen||!available(chosen,now)||details.admissionPaused" @tap="confirmSlot(chosen)">确认时段</button></view>
   </template>
   <template v-if="page==='confirm'">
@@ -616,8 +712,8 @@ function cardAction(action){
       <button @tap="go('today')">保留预约</button>
     </template>
     <template v-else-if="page==='paid'">
-      <view class="title">{{label(order.status)}}</view>
-      <view class="row">预约权益 / 预付 <text>{{benefit(order)}}</text></view>
+      <view class="title">{{batchSize>1?'已预约 '+batchSize+' 个连续时段':label(order.status)}}</view>
+      <view class="row">预约权益 / 预付 <text>{{batchSize>1&&page==='paid'&&order.benefitType==='COUNT_CARD'?'扣 '+batchSize+' 次':benefit(order)}}</text></view>
       <view class="sub">{{stamp(order.startAt)}} 起可入场</view>
       <view class="sub">通行截止 {{stamp(access.authorizedEndAt)}}</view>
       <button v-if="order.status==='RESERVED'&&(!soon(order)||demo)" @tap="go('door',order)">到店入场</button>
@@ -626,18 +722,30 @@ function cardAction(action){
     </template>
     <template v-else>
       <view v-if="soon(order)&&!demo" class="warning">{{stamp(order.startAt)}} 起可入场，请在预约时段内刷新。</view>
-      <view v-if="passwordCredential"  class="block">
+      <view v-if="passwordCredential||(studioEnabled&&access.canRequestOpen&&!pair&&!op.id)" class="block">
         <view v-if="password" class="title" @tap="conceal">{{password}}</view>
         <button v-else class="line" @tap="reveal">查看临时密码</button>
-        <view class="muted" v-if="password">点击隐藏 · 最长显示 15 秒</view>
+        <view class="muted" v-if="password">先输入 67# · 15 秒后隐藏</view>
       </view>
       <view class="ring" :class="{green:op.canConfirmEntry}">{{op.canConfirmEntry?'已响应':'到场'}}</view>
       <view v-if="op.message||op.status||access.unavailableReason" class="sub">{{op.message||label(op.status)||label(access.unavailableReason)||''}}</view>
-      <button v-if="op.canConfirmEntry" @tap="enter">我已入场，开始计时</button>
+      <view v-if="pair" class="block">
+        <view class="title">{{pair}}</view>
+        <view>在门禁端输入配对码，保持本页打开</view>
+        <button class="line" @tap="cancelPair">取消配对</button>
+      </view>
+      <button v-else-if="op.canConfirmEntry" @tap="enter">我已入场，开始计时</button>
       <button v-else-if="op.id&&!op.retryAllowed" @tap="run(poll)">查询开门结果</button>
       <button v-else :disabled="!demo && !access.canRequestOpen" @tap="scan">{{demo?'确认到店':localMember?'申请开门':'扫码开门'}}</button>
-      <view class="row" @tap="help=!help">无法入场？ <text>{{help?'收起':'查看帮助'}}</text></view>
-      <view v-if="help" class="sub">请核对门店和预约时间。仍无法入场，请向门店出示订单号。</view>
+      <template v-if="!pair&&!op.id&&access.canRequestOpen">
+        <!-- #ifdef H5 -->
+        <button v-if="localMember&&studioEnabled" class="line" :disabled="busy" @tap="scan('image')">识别入口码图片</button>
+        <!-- #endif -->
+        <button v-if="mode" class="line" :disabled="busy" @tap="scan(true)">扫码并验证{{mode==='facial'?'人脸':'指纹'}}</button>
+        <button v-if="studioEnabled" class="line" :disabled="busy" @tap="run(openFromFace)">门禁刷脸入场</button>
+      </template>
+      <view class="row" @tap="support('FAULT',{orderId:order.id,storeId:order.storeId})">无法入场？<text class="signal">反馈故障 ›</text></view>
+      <view class="row" @tap="support('SOS',{orderId:order.id,storeId:order.storeId})">现场求助 <text>›</text></view>
     </template>
   </template>
   <template v-if="page==='session'||page==='bill'">
@@ -662,7 +770,7 @@ function cardAction(action){
       <view class="big" v-if="!bill.reviewRequired">{{bill.remainingCent>0||bill.isEstimate?money(bill.remainingCent):bill.baseUsageCent!=null&&bill.totalDueCent!=null?money(bill.baseUsageCent+bill.totalDueCent):benefit(order)}}</view>
       <view class="sub">{{stamp(visit.entryAt)}} – {{stamp(visit.exitAt)}} · {{chargeLabel(bill)}}</view>
       <view class="row">训练时长 <text>{{visit.exitAt?clock(Date.parse(visit.exitAt)-Date.parse(visit.entryAt)):'—'}}</text></view>
-      <view v-if="order.memberCardId" class="row">本单卡权益 <text>{{benefit(order)}}</text></view>
+      <view v-if="order.memberCardId" class="row">本单卡权益 <text>{{batchSize>1&&page==='paid'&&order.benefitType==='COUNT_CARD'?'扣 '+batchSize+' 次':benefit(order)}}</text></view>
     </template>
     <view v-if="page==='bill'" class="row">授权截止 <text>{{stamp(visit.authorizedEndAt)}}</text></view>
     <view v-if="bill.baseUsageCent!=null" class="row">{{bill.isEstimate?'预估使用费':'实际使用费'}} <text>{{money(bill.baseUsageCent)}}</text></view>
@@ -673,6 +781,9 @@ function cardAction(action){
     <view class="row" v-if="bill.adjustmentCent">账单调整 <text>{{money(bill.adjustmentCent)}}</text></view>
     <view class="row">{{page==='session'?'预估待补缴':'待补缴'}} <text>{{money(bill.remainingCent)}}</text></view>
     <view class="sub">{{label(bill.status)}} {{bill.reviewRequired?'· 待复核':''}}</view>
+    <view class="row" @tap="support('FAULT',{visitId:visit.id,storeId:visit.storeId})">设备或场地故障 <text>反馈 ›</text></view>
+    <view v-if="page==='session'" class="row signal" @tap="support('SOS',{visitId:visit.id,storeId:visit.storeId})">现场求助 <text>›</text></view>
+    <view v-else class="row" @tap="support('APPEAL',{visitId:visit.id,storeId:visit.storeId})">对账单有疑问？ <text>费用申诉 ›</text></view>
     <view v-if="page==='bill'" class="row" @tap="detail('versions',visit.id)">结算修订记录 <text>›</text></view>
     <view v-if="page==='session'" class="dock flex"><text class="sub" @tap="run(()=>show('session'))">刷新费用 ↻</text><button class="small" @tap="finish">结束锻炼并结算</button></view>
     <button v-else-if="bill.remainingCent>0&&!bill.isEstimate&&!bill.reviewRequired&&bill.status==='PAYMENT_DUE'" @tap="settle">确认补缴</button>
@@ -686,6 +797,7 @@ function cardAction(action){
       <view v-if="cancellation(o)" class="sub">{{cancellation(o)}}</view>
       <view v-if="o.status==='PENDING_PAYMENT'&&o.payDeadline" class="sub">支付截止 {{stamp(o.payDeadline)}}</view>
       <view class="flex">
+        <text class="sub" @tap="support('FAULT',{orderId:o.id,storeId:o.storeId})">反馈问题</text>
         <button class="small line" v-if="mayCancel(o)" @tap="go('cancel',o)">取消预约</button>
         <button class="small" v-if="o.status==='PENDING_PAYMENT'" @tap="pay(o)">{{o.benefitType==='TIME_FEE'?'免扣款确认':'确认用卡'}}</button>
         <button class="small" v-if="o.status==='RESERVED'&&(!soon(o)||demo)" @tap="go('door',o)">到店入场</button>
@@ -748,26 +860,13 @@ function cardAction(action){
     </view>
     <view class="empty" v-if="!rows.length">暂无流水</view>
   </template>
-  <template v-if="page==='support'">
-    <view class="title">到店后打不开门？</view>
-    <view class="sub">核对预约门店和入场时间，在「我的预约」打开对应订单，查看通行方式。</view>
-    <MemberLink icon="calendar" title="我的预约" @select="go('orders')"/>
-    <view class="title">取消后没有收到退款？</view>
-    <view class="sub">先查看订单是否仍在取消中。会员卡预约请在卡片的使用记录核对返还次数，其他支付请查看交易记录。</view>
-    <MemberLink icon="wallet" title="查看卡包" @select="go('cards')"/>
-    <view class="title">训练费用有疑问？</view>
-    <view class="sub">打开对应训练记录，核对入场时间、离场时间和结算明细。</view>
-    <MemberLink icon="list" title="训练记录" @select="go('bills')"/>
-    <!-- #ifdef MP-WEIXIN -->
-    <button class="line" open-type="feedback">提交反馈</button>
-    <!-- #endif -->
-  </template>
   <template v-if="page==='me'||page==='profile'">
-    <view class="identity flex" role="button" @tap="page==='me'&&go('profile')">
-      <view class="monogram">{{initial}}</view>
-      <view class="grow"><view class="member-name">{{profile.nickname||'MONO 会员'}}</view>
+    <view class="identity flex" role="button" aria-label="编辑头像和昵称" @tap="editProfile">
+      <image v-if="profile.avatarData" class="monogram" mode="aspectFill" :src="profile.avatarData"/>
+      <view v-else class="monogram">{{initial}}</view>
+      <view class="grow"><view class="member-name">{{profile.nickname?.trim()||'MONO 会员'}}</view>
       <view class="sub">{{profile.phoneMasked||(profile.phoneVerified?'已绑定手机号':'未绑定手机号')}}</view></view>
-      <uni-icons v-if="page==='me'" type="gear" color="#ccccd2" :size="24"/>
+      <uni-icons type="compose" color="#ccccd2" :size="24"/>
     </view>
     <template v-if="page==='me'">
       <view class="block activity">
@@ -788,13 +887,13 @@ function cardAction(action){
       <MemberLink icon="wallet" title="消费账单" @select="detail('history')"/>
       <MemberLink icon="scan" title="人脸通行" :value="faceStatus" @select="detail('faces')"/>
       <MemberLink icon="shop" title="商家与信用" @select="detail('relations')"/>
-      <MemberLink icon="help" title="帮助与反馈" @select="go('support')"/>
+      <MemberLink icon="notification" title="消息中心" @select="support('messages')"/>
+      <MemberLink icon="help" title="帮助与反馈" @select="support('cases')"/>
+      <MemberLink icon="phone" title="现场求助" @select="support('SOS',{storeId:current?.storeId})"/>
       <MemberLink icon="locked" title="资料与隐私" @select="go('profile')"/>
     </template>
     <template v-else>
-      <view class="sub">昵称</view>
-      <input v-model="nickname" maxlength="64" placeholder="输入昵称"/>
-      <button @tap="rename">保存昵称</button>
+      <button class="line" @tap="editProfile">编辑头像和昵称</button>
       <template v-if="demo||phoneEnabled||profile.phoneVerified">
         <button class="line" v-if="profile.phoneVerified" @tap="bind()">解绑手机号</button>
         <button class="line" v-else-if="demo" @tap="linkPhone('demo')">绑定手机号</button>
@@ -809,6 +908,8 @@ function cardAction(action){
       <uni-icons :type="tabIcons[k]" :size="23" :color="k===page?'#ff794e':'#9b9ba5'"/><text>{{name}}</text>
     </view>
   </view>
+  <ProfileEditor v-if="editor" :profile="profile" :onboarding="editor==='welcome'"
+    @saved="profileSaved" @close="editor=''" @expired="expired"/>
   <ConfirmSheet ref="sheet"/>
 </view>
 </template>

@@ -35,6 +35,23 @@ export function simulate(path,body={},method='GET') {
       db.changes.unshift({id,deltaCent,balanceAfterCent:db.balanceCent,createdAt:time})
     }
   }
+  db.tickets||=[{id:'1',category:'FAULT',storeName:stores[0].name,description:'入口扫码后未开门',status:'PROCESSING',createdAt:iso(now-1800000),history:[
+    {action:'已提交',content:'门店已收到请求',createdAt:iso(now-1800000)},
+    {action:'门店回复',content:'值班人员正在检查入口设备。',createdAt:iso(now-300000)}]}]
+  db.messages||=[{mid:'a',title:'门店回复',content:'值班人员正在检查入口设备。',taskId:'1',stamp:iso(now-300000),unread:true},
+    {mid:'b',title:'预约成功',content:'大学城店 · 18:00 – 20:00',stamp:iso(now-3600000)}]
+  if(area==='support'){
+    if(num==='stores')return stores
+    if(num)return db.tickets.find(t=>t.id===num)
+    if(method==='GET')return db.tickets
+    db.tickets.unshift({...body,id,status:'OPEN',storeName:stores.find(s=>s.id==body.storeId)?.name,createdAt:time,history:[{action:'已提交',content:'门店已收到请求',createdAt:time}]})
+    return commit({id})
+  }
+  if(area==='messages'){
+    if(method==='GET')return db.messages
+    db.messages.forEach(m=>{if(num==='all'||num===m.mid)m.unread=false})
+    return commit({})
+  }
   if(area==='auth') return {accessToken:'demo',customer:db.me}
   const param=k=>(query||'').split('&').find(s=>s.startsWith(k+'='))?.split('=')[1]
   const relation={merchantId:'1',merchantName:'MONO',creditScore:100,outstandingCent:0,blocked:false}
@@ -68,7 +85,13 @@ export function simulate(path,body={},method='GET') {
     }
     return profile
   }
-  if(area==='me') return commit(Object.assign(db.me,body))
+  if(area==='me'){
+    if(method!=='GET'){
+      if(body.nickname) db.me.nickname=body.nickname
+      if(body.avatarData) db.me.avatarData=body.avatarData
+    }
+    return commit({...db.me,needsProfile:false})
+  }
   if(area==='wallet') return num?list(db.changes):{balanceCent:db.balanceCent}
   if(area==='payments') return num?db.payments.find(p=>p.id===num):list(db.payments)
   if(area==='merchants') return route.split('/')[4]?product:list([product])
@@ -114,6 +137,15 @@ export function simulate(path,body={},method='GET') {
       return commit({card,status:'PENDING'})
     }
     return commit(card)
+  }
+  if(area==='orders'&&num==='batch'){
+    try{
+      const items=body.slotIds.map(slotId=>{
+        const o=simulate('/orders',{slotId,benefitType:body.benefitType,memberCardId:body.memberCardId},'POST')
+        return simulate('/orders/'+o.id+(body.memberCardId?'/benefit-confirmation':'/mock-payment'),{channel:body.channel},'POST')
+      })
+      return {items}
+    }catch(e){uni.setStorageSync(storeKey,db);throw e}
   }
   if(area==='orders'){
     if(!num && method==='GET') return list(db.orders)

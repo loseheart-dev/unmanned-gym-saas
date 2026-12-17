@@ -6,7 +6,7 @@ defaultBase='http://127.0.0.1:8080'
 // #endif
 export const base = (__VITE_API_BASE__ || defaultBase).replace(/\/$/,'')
 export const demo = !base
-export const localMember = base==='http://127.0.0.1:5174' && __VITE_MONO_LOCAL__==='1'
+export const localMember = /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(base) && __VITE_MONO_LOCAL__==='1'
 export function localLogin(){
   if(!localMember) throw Error('当前登录方式不可用')
   return new Promise((resolve,reject)=>uni.request({
@@ -26,24 +26,25 @@ export function save(value) {
 const retries = new Map()
 export function request(path,data,method=data ? 'POST':'GET') {
   if(demo) return Promise.resolve().then(()=>simulate(path,data,method))
-  const signature = method+path+JSON.stringify(data)
+  const oneTime=path.endsWith('/soter/open')
+  const signature = oneTime?null:method+path+JSON.stringify(data)
   const id = retries.get(signature) || Date.now()+'-'+Math.random().toString(36).slice(2)
   const auth = token()
   const header = {'Content-Type':'application/json'}
   if(auth) header.Authorization='Bearer '+auth
-  if(method!=='GET'&&!path.endsWith('/secret')) header['Idempotency-Key']=id
+  if(method!=='GET'&&!path.endsWith('/secret')&&!path.endsWith('/studio-password')) header['Idempotency-Key']=id
   return new Promise((resolve,reject)=>{
     uni.request({url:base+'/api/v1/app'+path,method,data,header,timeout:12000,
       success({statusCode,data:body}) {
         if(statusCode<500) retries.delete(signature)
-        else if(header['Idempotency-Key']) retries.set(signature,id)
+        else if(!oneTime&&header['Idempotency-Key']) retries.set(signature,id)
         if(statusCode===401 && auth===token()) save('')
         if(statusCode>=200 && statusCode<300 && body?.code==='OK') resolve(body.data)
         else if(path==='/auth/wechat-login')reject(Error(statusCode===401?'微信授权已失效，请重新登录':'微信登录暂不可用，请稍后重试'))
-        else reject(new Error(path.endsWith('/secret')&&statusCode===404?'当前服务未提供临时密码，请扫码入场':body?.message || '请求失败 '+statusCode))
+        else reject(new Error(path.endsWith('/studio-password')&&statusCode===404?'临时密码尚未生效或已使用，可扫码入场':path.endsWith('/secret')&&statusCode===404?'当前服务未提供临时密码，请扫码入场':body?.message || '请求失败 '+statusCode))
       },
       fail() {
-        if(header['Idempotency-Key']) retries.set(signature,id)
+        if(!oneTime&&header['Idempotency-Key']) retries.set(signature,id)
         reject(new Error('网络连接失败，请检查服务地址后重试'))
       }
     })

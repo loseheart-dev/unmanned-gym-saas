@@ -2,6 +2,7 @@
   "name": "mono-gym",
   "private": true,
   "scripts": {
+    "build:mp-weixin": "uni build -p mp-weixin",
     "dev": "uni -p mp-weixin",
     "build": "uni build -p mp-weixin",
     "test": "node --test tests/*.mjs",
@@ -12,6 +13,7 @@
     "@dcloudio/uni-components": "3.0.0-5030920261208003",
     "@dcloudio/uni-mp-weixin": "3.0.0-5030920261208003",
     "@dcloudio/uni-ui": "1.5.12",
+    "jsqr": "1.4.0",
     "vue": "3.4.21"
   },
   "devDependencies": {

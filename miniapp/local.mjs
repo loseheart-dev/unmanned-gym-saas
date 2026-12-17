@@ -1,7 +1,7 @@
 // Loopback-only member preview. Only the server knows the development login key.
 import {preview} from 'vite'
-const host='127.0.0.1', port=5174
-const target='http://127.0.0.1:8080'
+const host='127.0.0.1', port=Number(process.env.MONO_PORT||process.env.MONO_LOCAL_PORT||5174)
+const target='http://127.0.0.1:'+Number(process.env.MONO_BACKEND_PORT||process.env.MONO_API_PORT||8080)
 const key=process.env.DEV_AUTH_KEY
 if(!key||key.length<32)throw Error('缺少本机登录配置')
 const server=await preview({

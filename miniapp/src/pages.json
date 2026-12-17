@@ -1,6 +1,8 @@
 {
   "easycom": {
-    "custom": { "^uni-(popup|transition|icons)$": "@dcloudio/uni-ui/lib/uni-$1/uni-$1.vue" }
+    "custom": {
+      "^uni-(popup|transition|icons)$": "@dcloudio/uni-ui/lib/uni-$1/uni-$1.vue"
+    }
   },
   "pages": [
     {
@@ -16,6 +18,17 @@
     },
     {
       "path": "pages/details",
+      "style": {
+        "navigationBarTitleText": "MONO",
+        "navigationBarBackgroundColor": "#0a0a0b",
+        "navigationBarTextStyle": "white",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "light",
+        "backgroundColor": "#0a0a0b"
+      }
+    },
+    {
+      "path": "pages/support",
       "style": {
         "navigationBarTitleText": "MONO",
         "navigationBarBackgroundColor": "#0a0a0b",

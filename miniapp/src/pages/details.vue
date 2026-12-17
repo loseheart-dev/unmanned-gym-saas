@@ -1,4 +1,11 @@
 <script setup>
+import {support} from '../support.mjs'
+function appeal(x){
+ const context={storeId:x.storeId,merchantId:x.merchantId}
+ if(x.kind==='VISIT')context.visitId=x.id
+ else context.paymentId=x.id
+ support('APPEAL',context)
+}
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
@@ -118,8 +125,9 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
     <view class="big">{{money(totals.net)}}</view>
     <view class="sub">到店 {{totals.visits}} 次　·　卡次数变动 {{totals.count}}</view>
     <view class="row" v-for="x in items" :key="x.key">
-      <view>{{kinds[x.kind]||x.kind}} {{x.storeName||''}}<view class="muted">{{stamp(x.occurredAt)}}</view></view>
-      <text>{{x.kind==='CARD_USE'?x.countDelta+' 次':money(x.netCent)}}</text>
+      <view>{{kinds[x.kind]||'交易'}} {{x.storeName||''}}<view class="muted">{{stamp(x.occurredAt)}}</view></view>
+      <text class="signal" v-if="['VISIT','BOOKING_MOVEMENT','CARD_REFUND'].includes(x.kind)" @tap="appeal(x)">申诉</text>
+      <text>{{x.kind==='CARD_USE' ?x.countDelta+' 次':money(x.netCent)}}</text>
     </view>
   </template>
   <template v-if="page==='relations'||page==='faces'">
@@ -182,6 +190,7 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
     <view class="hero">{{money(data.amountCent)}}</view>
     <view class="row">渠道 {{data.channel==='WALLET'?'钱包':data.channel==='MOCK'?'免扣款':data.channel}}</view>
     <view class="row">完成时间 {{stamp(data.completedAt)}}</view>
+    <view class="row" @tap="support('APPEAL',{paymentId:data.id,merchantId:data.merchantId})">费用申诉 <text>›</text></view>
     <view class="block">流水号<view class="sub">{{data.paymentNo}}</view></view>
     <view v-if="data.orderId" class="row">预约编号 {{data.orderId}}</view>
     <view v-if="data.memberCardId" class="row">会员卡编号 {{data.memberCardId}}</view>

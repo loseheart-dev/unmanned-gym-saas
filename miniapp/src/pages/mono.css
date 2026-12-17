@@ -132,3 +132,6 @@ input{border:1px solid var(--edge)}
 .entry-guide .sub{padding-bottom:22rpx}
 .extend{background:var(--panel);padding:24rpx 28rpx;margin:32rpx 0 12rpx;border-radius:24rpx}
 .extend .muted{margin-bottom:6rpx}
+.bell{position:relative;display:flex;align-items:center;min-height:72rpx;padding-left:12rpx}
+.unread{display:inline-block;width:14rpx;height:14rpx;border-radius:50%;background:#ff7147;margin-right:10rpx}
+.bell .unread{position:absolute;right:-10rpx;top:12rpx}
