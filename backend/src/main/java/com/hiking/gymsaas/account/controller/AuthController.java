@@ -29,7 +29,13 @@ public class AuthController {
     public ApiResponse<AuthViews.Admin> adminMe() { return ApiResponse.ok(auth.adminMe()); }
 
     @GetMapping("/app/me")
-    public ApiResponse<AuthViews.CustomerProfile> customerMe() { return ApiResponse.ok(auth.customerMe()); }
+    public ApiResponse<AuthViews.MyProfile> customerMe() { return ApiResponse.ok(auth.customerMe()); }
+
+    @PostMapping("/app/me")
+    public ApiResponse<AuthViews.MyProfile> updateProfile(@RequestHeader("Idempotency-Key") String key,
+                                                          @Valid @RequestBody AuthRequests.ProfileUpdate input) {
+        return ApiResponse.ok(auth.updateProfile(key, input));
+    }
 
     @PatchMapping("/app/me")
     public ApiResponse<AuthViews.CustomerProfile> rename(@RequestHeader("Idempotency-Key") String key,

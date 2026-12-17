@@ -1,5 +1,7 @@
 import { dateKey } from './time.mjs'
 
+export const paymentLabel=channel=>({MOCK:'模拟支付 · 免扣款',WALLET:'模拟余额'})[channel]||'渠道未知'
+
 export const kinds = {
   VISIT:'到店训练', CARD_USE:'卡权益变动', CARD_PURCHASE:'购卡',
   CARD_REFUND:'退卡', BOOKING_MOVEMENT:'预约收退款'
@@ -37,7 +39,7 @@ export function demoHistory(db,month) {
   for(const p of db.payments){
     if(seen.has(p.orderId)||(!p.orderId&&!p.memberCardId)) continue
     const refund=p.kind==='REFUND'
-    items.push({id:p.id,kind:p.memberCardId?(refund?'CARD_REFUND':'CARD_PURCHASE'):'BOOKING_MOVEMENT',
+    items.push({id:p.memberCardId&&!refund?p.memberCardId:p.id,kind:p.memberCardId?(refund?'CARD_REFUND':'CARD_PURCHASE'):'BOOKING_MOVEMENT',
       occurredAt:p.completedAt,netCent:refund?-p.amountCent:p.amountCent})
   }
   for(const l of db.ledger) items.push({id:l.id,kind:'CARD_USE',occurredAt:l.createdAt,countDelta:l.countDelta,netCent:0})

@@ -56,7 +56,7 @@ public interface WalletMapper {
     long ledgerCount(@Param("userId") long userId, @Param("from") LocalDateTime from,
                      @Param("to") LocalDateTime to);
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime now();
 
 }

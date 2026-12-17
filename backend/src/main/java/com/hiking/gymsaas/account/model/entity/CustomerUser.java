@@ -33,6 +33,13 @@ public class CustomerUser {
     private String nickname;
 
     @JsonIgnore
+    @TableField(value = "avatar_data")
+    private String avatarData;
+
+    @TableField(value = "profile_skipped")
+    private Boolean profileSkipped;
+
+    @JsonIgnore
     @TableField(value = "phone_ciphertext")
     private String phoneCiphertext;
 

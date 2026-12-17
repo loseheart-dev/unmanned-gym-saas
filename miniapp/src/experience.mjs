@@ -57,3 +57,22 @@ export function extensionSlot(visit,slots,now,paused){
   if(!available(slot,now))return {reason:slot.remaining===0?'下一时段已约满':'下一时段暂不可约'}
   return {slot}
 }
+
+// 选择邻段可向前或向后延伸，取消中间一段时保留之前的连续区间。
+export function selectRange(items,ids,slot,now){
+ if(!available(slot,now))return ids
+ const chosen=items.filter(x=>ids.includes(x.id))
+ const at=chosen.findIndex(x=>x.id===slot.id)
+ if(at>=0)return (at===0?chosen.slice(1):chosen.slice(0,at)).map(x=>x.id)
+ if(!chosen.length)return [slot.id]
+ if(chosen.length>=24)return ids
+ if(Date.parse(chosen.at(-1).endAt)===Date.parse(slot.startAt))return [...ids,slot.id]
+ if(Date.parse(chosen[0].startAt)===Date.parse(slot.endAt))return [slot.id,...ids]
+ return [slot.id]
+}
+export function bundle(items,ids){
+ const selected=items.filter(x=>ids.includes(x.id))
+ if(!selected.length)return null
+ return {...selected[0],endAt:selected.at(-1).endAt,slotIds:selected.map(x=>x.id),
+   priceCent:selected.reduce((n,x)=>n+Number(x.priceCent),0),remaining:Math.min(...selected.map(x=>x.remaining))}
+}

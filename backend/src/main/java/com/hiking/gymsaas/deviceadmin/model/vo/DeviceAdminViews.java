@@ -10,7 +10,7 @@ public final class DeviceAdminViews {
 
     public record Device(String id, String storeId, String name, String deviceType, String direction,
                          String provider, String model, String status, String onlineStatus, Integer batteryPercent,
-                         OffsetDateTime observedAt, String scanCode, JsonNode capabilities, String etag) { }
+                         OffsetDateTime observedAt, String scanCode, JsonNode capabilities, String etag, String providerAccountRef) { }
 
     public record Operation(String id, String operationNo, String storeId, String deviceId, String userId,
                             String orderId, String visitId, String credentialId, String action, String status,

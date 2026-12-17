@@ -172,3 +172,42 @@ footer .el-button+.el-button{margin:0}
 .grant-diff{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .grant-diff span{border-radius:5px;padding:3px 7px;color:var(--ok);background:#5fe39a12}
 .grant-diff.removed span{background:#ff996c12;color:#ffb28e}
+html.light{
+ color-scheme:light;--u:Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;--radius:13px;
+ --paper:#f6f6f7;--void:#fff;--paper-2:#fff;--paper-3:#efeff2;--ink:#1b1b20;--ink-2:#55565f;--ink-3:#666773;--hair:#17172616;--hair-2:#12121c2a;--signal:#c53a0c;--ok:#11764e;
+ --el-color-primary:var(--signal);--el-color-primary-light-3:#e75c2d;--el-color-primary-light-9:#fff2ec;--el-color-primary-dark-2:#a32c08;--el-font-size-base:13px;--el-border-radius-base:8px;--el-component-size:36px;--el-font-family:var(--u);
+ --heat-0:#efeff1;--heat-1:#e0dcd8;--heat-2:#ffc7ac;--heat-3:#ff906b;--heat-4:#e55f37
+}
+.light .login{background:var(--paper)}
+.light :is(.login form,.el-dialog,.prompt,.editor .el-input__wrapper,.editor .el-select__wrapper,.editor .el-textarea__inner){background:white;box-shadow:0 12px 45px #25253210}
+.light .el-table{--el-table-header-bg-color:#f0f0f3;--el-table-tr-bg-color:white;--el-table-row-hover-bg-color:#fff4ed;--el-table-text-color:var(--ink);--el-table-header-text-color:var(--ink-2);--el-table-border-color:var(--hair)}
+.light :is(.el-button--primary:not(.is-link),.avatar){color:white}
+.light :is(.inventory button:hover,.nav-link:hover){background:var(--paper-3)}
+.light .field b,.light [role=alert],.light .access-note{color:#ac3411}
+.theme,.urgency{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:9px;padding:8px;color:var(--ink-2)}
+.theme:hover{background:var(--paper-3)}.urgency,.urgentText{color:var(--signal);font-weight:600}.urgency{background:#ff71471a}
+.workspace{min-height:200px}.workspace h2,.case h2{margin:0;font-size:16px;letter-spacing:-.3px}
+.opbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:22px 0 16px}
+.el-dialog .field{margin:16px 0}.metrics23,.matrix,.hours23,.credit-score,.case blockquote{border:1px solid var(--hair);border-radius:var(--radius);background:var(--paper-2);margin:16px 0 24px}
+.metrics23{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:22px 0}
+.metrics23>div{padding:0 24px;border-right:1px solid var(--hair);color:var(--ink-2)}
+.metrics23>div:last-child{border:0}
+.metrics23 strong,.credit-score strong{display:block;font-weight:600;letter-spacing:-1.1px;font-size:clamp(21px,2vw,31px);margin:4px 0;color:var(--ink)}
+.metrics23 small,.workspace small,.hours23 h2 span,.workspace h2 span{font-size:12px;color:var(--ink-2);font-weight:400}
+.hours23,.credit-score,.case blockquote{padding:22px}.hours23>div{display:flex;align-items:end;gap:1%;height:146px}
+.hours23>div>span{flex:1;min-width:0;font-size:10px;text-align:center;color:var(--ink-2)}
+.hours23 i{display:block;margin:0 auto 9px;max-width:35px;background:var(--ink-2);border-radius:4px 4px 1px 1px}
+.hours23 i.hot{background:var(--signal)}
+.workspace h2+.el-table{margin-top:14px}.credit-score{display:flex;align-items:center;gap:32px;padding:36px}.credit-score strong{font-size:42px;line-height:1.15}
+.credit-score svg{color:var(--ok)}.matrix{overflow:auto}.matrix table{border-collapse:collapse;min-width:100%;white-space:nowrap}
+.matrix :is(th,td){text-align:center;padding:10px 18px;border-bottom:1px solid var(--hair)}
+.matrix tr>:first-child{text-align:left;position:sticky;left:0;background:var(--paper-2)}
+.matrix small{display:inline-block;width:104px}.matrix tr:hover{background:var(--paper-3)}
+.case h2{font-size:21px}.case blockquote{margin:18px 0;font-size:16px;line-height:1.65;overflow-wrap:anywhere}
+.case .el-timeline{padding-left:5px}.case .el-timeline p{margin:5px 0;word-break:break-word}.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:900px){.metrics23{grid-template-columns:repeat(2,1fr);row-gap:18px}.hours23>div>span:nth-child(even){font-size:0}.credit-score{flex-wrap:wrap}.workspace .el-date-editor{max-width:100%}}
+.light :is(.kpi>span,.field,.login label,.state){color:var(--ink-2)}
+.light :is(.el-dialog,.prompt){color:var(--ink)}
+.light .el-button--primary.is-link{color:var(--signal)}
+.light .el-table .el-table__cell{background:inherit}
+.light .el-table thead th.el-table__cell{background:var(--el-table-header-bg-color)}

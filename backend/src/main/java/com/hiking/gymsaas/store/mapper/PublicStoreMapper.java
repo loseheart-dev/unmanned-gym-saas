@@ -26,7 +26,7 @@ public interface PublicStoreMapper {
     long countOpenStores();
 
     @Select("SELECT s.id FROM store s JOIN merchant m ON m.id = s.merchant_id "
-            + "WHERE m.status = 'ACTIVE' AND s.status = 'OPEN' ORDER BY s.id LIMIT #{offset}, #{size}")
+            + "WHERE m.status = 'ACTIVE' AND s.status = 'OPEN' ORDER BY s.id LIMIT #{size} OFFSET #{offset}")
     List<Long> pageOpenStoreIds(@Param("offset") long offset, @Param("size") long size);
 
     @Results(id = "publicStoreRow", value = @Result(column = "images", property = "images",

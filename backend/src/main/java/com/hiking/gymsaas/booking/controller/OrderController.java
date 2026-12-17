@@ -63,4 +63,10 @@ public class OrderController {
         var result = orders.cancelMine(orderId, input, key);
         return ResponseEntity.status(result.status()).body(ApiResponse.ok(result.data()));
     }
+
+    @PostMapping("/batch")
+    public ResponseEntity<ApiResponse<OrderViews.Batch>> batch(@Valid @RequestBody OrderRequests.Batch input,
+            @RequestHeader(value="Idempotency-Key",required=false) String key) {
+        return ResponseEntity.status(201).body(ApiResponse.ok(orders.batch(input,key).data()));
+    }
 }

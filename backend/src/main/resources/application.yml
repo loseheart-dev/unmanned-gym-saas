@@ -1,5 +1,6 @@
 server:
-  port: ${SERVER_PORT:8080}
+  address: 0.0.0.0
+  port: ${PORT:${SERVER_PORT:8080}}
   servlet:
     context-path: /api/v1
   error:
@@ -14,24 +15,17 @@ spring:
       connect-timeout: 2s
       read-timeout: 3s
   datasource:
-    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/gym_saas?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8}
-    username: ${DB_USERNAME:gym_app}
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST:}:${DB_PORT:5432}/${DB_NAME:}}
+    username: ${DB_USER:${DB_USERNAME:}}
     password: ${DB_PASSWORD:}
     hikari:
-      connection-init-sql: SET time_zone = '+00:00'
-      transaction-isolation: TRANSACTION_REPEATABLE_READ
+      connection-init-sql: SET TIME ZONE 'UTC'
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      data-source-properties:
+        stringtype: unspecified
   sql:
     init:
       mode: never
-  data:
-    redis:
-      host: ${REDIS_HOST:127.0.0.1}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:}
-      connect-timeout: 2s
-      timeout: 2s
-      repositories:
-        enabled: false
   jackson:
     time-zone: UTC
     deserialization:

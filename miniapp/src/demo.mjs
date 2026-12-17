@@ -35,8 +35,37 @@ export function simulate(path,body={},method='GET') {
       db.changes.unshift({id,deltaCent,balanceAfterCent:db.balanceCent,createdAt:time})
     }
   }
-  if(area==='auth') return {accessToken:'demo',customer:db.me}
+  db.tickets||=[{id:'1',category:'FAULT',storeName:stores[0].name,description:'入口扫码后未开门',status:'PROCESSING',createdAt:iso(now-1800000),history:[
+    {action:'已提交',content:'门店已收到请求',createdAt:iso(now-1800000)},
+    {action:'门店回复',content:'值班人员正在检查入口设备。',createdAt:iso(now-300000)}]}]
+  db.messages||=[{mid:'a',title:'门店回复',content:'值班人员正在检查入口设备。',taskId:'1',stamp:iso(now-300000),unread:true},
+    {mid:'b',title:'预约成功',content:'大学城店 · 18:00 – 20:00',stamp:iso(now-3600000)}]
   const param=k=>(query||'').split('&').find(s=>s.startsWith(k+'='))?.split('=')[1]
+  if(area==='support'){
+    if(num==='payments'){
+      const first=(Number(param('page')||1)-1)*50
+      const v=db.visits.find(x=>x.id===param('visitId'))
+      return db.payments.filter(p=>p.status==='SUCCEEDED'&&p.amountCent>0
+        &&(!param('paymentId')||param('paymentId')===p.id)
+        &&(!param('memberCardId')||param('memberCardId')===p.memberCardId)
+        &&(!param('visitId')||v&&(v.id===p.visitId||v.orderId===p.orderId)))
+        .slice(first,first+50).map(p=>{
+          const o=db.orders.find(x=>x.id===p.orderId)
+          return {...p,merchantId:'1',merchantName:'MONO',storeId:o?.storeId,storeName:o?.storeName}
+        })
+    }
+    if(num==='stores')return stores
+    if(num)return db.tickets.find(t=>t.id===num)
+    if(method==='GET')return db.tickets
+    db.tickets.unshift({...body,id,status:'OPEN',storeName:stores.find(s=>s.id==body.storeId)?.name,createdAt:time,history:[{action:'已提交',content:'门店已收到请求',createdAt:time}]})
+    return commit({id})
+  }
+  if(area==='messages'){
+    if(method==='GET')return db.messages
+    db.messages.forEach(m=>{if(num==='all'||num===m.mid)m.unread=false})
+    return commit({})
+  }
+  if(area==='auth') return {accessToken:'demo',customer:db.me}
   const relation={merchantId:'1',merchantName:'MONO',creditScore:100,outstandingCent:0,blocked:false}
   if(area==='merchant-relations') return list([relation])
   if(area==='me'&&num==='billing-history') return list(demoHistory(db,param('month')))
@@ -49,15 +78,8 @@ export function simulate(path,body={},method='GET') {
   if(area==='merchants'&&act==='credit-events') return list([
     {id:'1',scoreDelta:100,reason:'初始信用分',occurredAt:db.createdAt||time}
   ])
-  if(area==='merchants'&&act==='face-consent') return {merchantId:num,available:true,consentVersion:'demo-v1',purpose:'仅用于自愿选择的人脸通行',retentionDays:30,alternative:'SCAN'}
   if(area==='face-profiles'){
-    if(method==='POST'){
-      if(!body.consentAccepted||body.consentVersion!=='demo-v1') fail('未同意当前授权条款')
-      if(db.faces.some(x=>x.status==='ACTIVE'&&x.merchantId===body.merchantId)) fail('已有生效授权')
-      const profile={id,merchantId:body.merchantId,consentAt:time,consentVersion:body.consentVersion,status:'ACTIVE',expiresAt:iso(now+30*86400000)}
-      db.faces.unshift(profile)
-      return commit(profile)
-    }
+    if(method==='POST') fail('不支持新增授权')
     if(!num) return list(db.faces.filter(x=>!param('merchantId')||x.merchantId===param('merchantId')))
     const profile=db.faces.find(x=>x.id===num)
     if(!profile) fail('授权不存在')
@@ -68,7 +90,13 @@ export function simulate(path,body={},method='GET') {
     }
     return profile
   }
-  if(area==='me') return commit(Object.assign(db.me,body))
+  if(area==='me'){
+    if(method!=='GET'){
+      if(body.nickname) db.me.nickname=body.nickname
+      if(body.avatarData) db.me.avatarData=body.avatarData
+    }
+    return commit({...db.me,needsProfile:false})
+  }
   if(area==='wallet') return num?list(db.changes):{balanceCent:db.balanceCent}
   if(area==='payments') return num?db.payments.find(p=>p.id===num):list(db.payments)
   if(area==='merchants') return route.split('/')[4]?product:list([product])
@@ -114,6 +142,15 @@ export function simulate(path,body={},method='GET') {
       return commit({card,status:'PENDING'})
     }
     return commit(card)
+  }
+  if(area==='orders'&&num==='batch'){
+    try{
+      const items=body.slotIds.map(slotId=>{
+        const o=simulate('/orders',{slotId,benefitType:body.benefitType,memberCardId:body.memberCardId},'POST')
+        return simulate('/orders/'+o.id+(body.memberCardId?'/benefit-confirmation':'/mock-payment'),{channel:body.channel},'POST')
+      })
+      return {items}
+    }catch(e){uni.setStorageSync(storeKey,db);throw e}
   }
   if(area==='orders'){
     if(!num && method==='GET') return list(db.orders)
@@ -162,7 +199,7 @@ export function simulate(path,body={},method='GET') {
       change(-1)
     }else{
       if(body.channel==='WALLET' && db.balanceCent<order.baseAmountCent) fail('余额不足')
-      order.channel=body.channel
+      order.paymentChannel=order.channel=body.channel
       record(order.baseAmountCent,order.channel)
     }
     order.status='RESERVED'

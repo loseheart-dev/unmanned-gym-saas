@@ -32,7 +32,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 @Profile("(local | mock-demo) & !prod & !production & !real & !bootstrap")
-@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix="app.security.dev",name="enabled",havingValue="true")
+// Receipt processing is shared. Only the separate development controller exposes manual injection.
+@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("${app.security.dev.enabled:false} or ${app.studio.protocol:false}")
 public class DevEventServiceImpl implements DevEventService {
     private final AccessMapper access;
     private final DeviceEventMapper events;
@@ -120,7 +121,7 @@ public class DevEventServiceImpl implements DevEventService {
         });
     }
 
-    private void consume(long id) {
+    void consume(long id) {
         Long version = transactions.execute(tx -> {
             events.claim(id);
             // Concurrent receipt delivery may help the current attempt. claimed() serializes its effects.
@@ -263,7 +264,16 @@ public class DevEventServiceImpl implements DevEventService {
                     access.updateOnlineStatus(event.getDeviceId(), input.eventType(), event.getOccurredAt());
                     processed(event, now);
                 }
-                default -> unmatched(event, "Mock 事件已记录，未实现自动业务处理");
+                case "HUMAN_ALARM", "DOOR_LEFT_OPEN" -> {
+                    if ("HUMAN_ALARM".equals(input.eventType())) events.noteActivity(event.getId());
+                    events.reviewAlarm(event.getId());
+                    processed(event, now);
+                }
+                case "LOW_BATTERY" -> {
+                    events.updateBattery(event.getDeviceId(),input.batteryPercent(),event.getOccurredAt());
+                    processed(event,now);
+                }
+                default -> unmatched(event, "设备回执需人工复核");
             }
     }
 

@@ -11,11 +11,12 @@ import com.hiking.gymsaas.common.security.MerchantIsolationInterceptor;
 public class MybatisPlusConfiguration {
     @Bean
     MybatisPlusInterceptor mybatisPlusInterceptor() {
-        var pagination = new PaginationInnerInterceptor(DbType.MYSQL);
+        var pagination = new PaginationInnerInterceptor(DbType.POSTGRE_SQL);
         pagination.setMaxLimit(100L);
         pagination.setOverflow(false);
         var interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new MerchantIsolationInterceptor());
+        interceptor.addInnerInterceptor(new com.hiking.gymsaas.common.security.StoreScope());
         interceptor.addInnerInterceptor(pagination);
         return interceptor;
     }

@@ -23,12 +23,19 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ApplicationSecurityConfiguration {
     @Bean
     SecurityFilterChain applicationSecurity(HttpSecurity http, ObjectMapper mapper,
-                                            DatabaseJwtAuthenticationConverter converter, DevAccess dev) throws Exception {
+                                            DatabaseJwtAuthenticationConverter converter, DevAccess dev,
+                                            org.springframework.beans.factory.ObjectProvider<com.hiking.gymsaas.device.service.impl.StudioProtocol> simulator) throws Exception {
         return http.csrf(c -> c.disable()).httpBasic(c -> c.disable()).formLogin(c -> c.disable())
                 .logout(c -> c.disable()).requestCache(c -> c.disable())
                 .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/simulator/**").access((authn, context) -> {
+                            var protocol = simulator.getIfAvailable();
+                            var request = context.getRequest();
+                            return new org.springframework.security.authorization.AuthorizationDecision(
+                                    protocol != null && protocol.allowed(request.getRemoteAddr(),request.getHeader("X-Mono-Loopback")));
+                        })
                         .requestMatchers(HttpMethod.POST, "/admin/auth/login", "/app/auth/wechat-login",
                                 "/app/auth/phone-challenges", "/app/auth/phone-login", "/dev/auth/customer-login").permitAll()
                         // 受控开发工具仍需后台身份，Controller 再校验 dev 开关与 X-Dev-Key

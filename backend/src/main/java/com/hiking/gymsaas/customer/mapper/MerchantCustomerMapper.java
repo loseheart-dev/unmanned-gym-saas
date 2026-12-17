@@ -22,7 +22,7 @@ public interface MerchantCustomerMapper extends BaseMapper<MerchantCustomer> {
     @Select("SELECT * FROM merchant_customer WHERE merchant_id = #{merchantId} AND user_id = #{userId}")
     MerchantCustomer relation(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
-    @Insert("INSERT IGNORE INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId})")
+    @Insert("INSERT INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId}) ON CONFLICT DO NOTHING")
     int ensureRelation(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
     /** 已确认未结清超时欠费（PAYMENT_DUE 的剩余应收合计）。 */
@@ -70,6 +70,6 @@ public interface MerchantCustomerMapper extends BaseMapper<MerchantCustomer> {
             + "WHERE merchant_id = #{merchantId} AND user_id = #{userId}")
     int addCredit(@Param("merchantId") long merchantId, @Param("userId") long userId, @Param("delta") int delta);
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime lockedNow();
 }

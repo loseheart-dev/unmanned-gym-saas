@@ -63,6 +63,27 @@ components:
           - '2026-11-24T02:30:00Z'
         data:
           description: 业务数据；具体类型由接口限定，未定义业务数据时为 null。
+    MyProfile:
+      type: object
+      additionalProperties: false
+      required: [id, nickname, avatarData, needsProfile, phoneMasked, phoneVerified]
+      properties:
+        id:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+        nickname:
+          type: [string, 'null']
+        avatarData:
+          type: [string, 'null']
+          description: 本人头像，经服务端解码、裁切和重新编码的 JPEG 或 PNG 数据 URL。
+          maxLength: 349551
+        needsProfile:
+          type: boolean
+          description: 尚未跳过、未设昵称和头像的微信账号返回 true，模拟会员与纯手机号账号返回 false。
+        phoneMasked:
+          type: [string, 'null']
+        phoneVerified:
+          type: boolean
     ApiError:
       type: object
       additionalProperties: false
@@ -188,6 +209,20 @@ components:
       description: 调用方的链路标识。普通请求提供非空值时透传至响应头和正文，未传时由服务端生成；幂等重放沿用首次响应标识。
       schema: *1
   responses:
+    MyProfileResponse:
+      description: 本人当前资料
+      headers:
+        X-Request-Id:
+          "$ref": "#/components/headers/XRequestId"
+      content:
+        application/json:
+          schema:
+            allOf:
+            - "$ref": "#/components/schemas/ApiEnvelope"
+            - type: object
+              properties:
+                data:
+                  "$ref": "#/components/schemas/MyProfile"
     Err400:
       description: VALIDATION_ERROR；请求格式、字段或参数非法，或业务写缺少幂等键。
       headers: &3
@@ -250,6 +285,55 @@ components:
       required: true
       schema: *1
 paths:
+  "/api/v1/app/support/stores":
+    get:
+      operationId: memberServiceStores
+      summary: 查询营业门店或本人历史记录绑定的原门店
+      x-owner: mini-app
+      x-status: implemented
+      parameters:
+      - {in: query, name: orderId, schema: {type: integer}}
+      - {in: query, name: visitId, schema: {type: integer}}
+      responses:
+        '200': {description: 本人预约或到店记录可返回已关闭的原门店}
+  "/api/v1/app/support/payments":
+    get:
+      operationId: memberAppealablePayments
+      summary: 查询本人可申诉的成功收退款
+      x-owner: mini-app
+      x-status: implemented
+      parameters:
+      - {in: query, name: paymentId, schema: {type: integer}}
+      - {in: query, name: memberCardId, schema: {type: integer}}
+      - {in: query, name: visitId, schema: {type: integer}}
+      - {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+      responses:
+        '200':
+          description: 每页 50 条。申诉使用流水 id 作为 paymentId，预约与到店绑定原门店，卡交易限同商家营业门店。
+  "/api/v1/admin/studio/enabled":
+    get:
+      operationId: studioEnabled
+      summary: 管理员查询当前环境是否启用模拟设备
+      x-owner: admin-web
+      x-status: implemented
+      responses:
+        '200': {description: data 为布尔值}
+        '403': {description: 仅管理员可查询}
+  "/api/v1/admin/studio/{store}/devices/{device}/passes/{pass}/revoke":
+    post:
+      operationId: revokeStudioPass
+      summary: 管理员撤销指定模拟锁的单笔订单通行权限
+      x-owner: admin-web
+      x-status: implemented
+      parameters:
+      - {in: path, name: store, required: true, schema: {type: integer}}
+      - {in: path, name: device, required: true, schema: {type: integer}}
+      - {in: path, name: pass, required: true, schema: {type: integer}}
+      responses:
+        '200': {description: 停止本锁扫码及密码入场，不取消订单或退款}
+        '403': {description: 仅管理员可撤销}
+        '404': {description: 功能未启用或超出管理范围}
+        '409': {description: 凭证已使用、撤销或过期}
   "/api/v1/app/auth/wechat-login":
     post:
       tags:
@@ -651,60 +735,70 @@ paths:
       - "$ref": "#/components/parameters/XRequestIdHeader"
       responses:
         '200':
-          description: 操作成功
-          headers:
-            X-Request-Id:
-              "$ref": "#/components/headers/XRequestId"
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required:
-                - code
-                - message
-                - requestId
-                - serverTime
-                - data
-                properties:
-                  code:
-                    type: string
-                    const: OK
-                  message:
-                    type: string
-                  requestId:
-                    type: string
-                    minLength: 1
-                  serverTime:
-                    type: string
-                    format: date-time
-                    pattern: Z$
-                  data:
-                    type: object
-                    additionalProperties: false
-                    required:
-                    - id
-                    - nickname
-                    - phoneMasked
-                    - phoneVerified
-                    properties:
-                      id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
-                      nickname:
-                        type:
-                        - string
-                        - 'null'
-                      phoneMasked:
-                        type:
-                        - string
-                        - 'null'
-                        description: 已验证手机号的脱敏值；未绑定时为 null。
-                      phoneVerified:
-                        type: boolean
+          "$ref": "#/components/responses/MyProfileResponse"
         '401':
           "$ref": "#/components/responses/Err401"
+        '403':
+          "$ref": "#/components/responses/Err403"
+        '503':
+          "$ref": "#/components/responses/Err503"
+    post:
+      tags:
+      - 个人资料
+      operationId: updateAppProfile
+      summary: 更新本人头像或昵称，或跳过首次提示
+      description: 需顾客 JWT。未传的资料字段保持不变。相同幂等键只执行一次写入，重试返回本人当前资料。
+      security:
+      - bearerAuth: []
+      x-owner: mini-app
+      x-status: implemented
+      x-contract-ref: '2.6'
+      parameters:
+      - "$ref": "#/components/parameters/XRequestIdHeader"
+      - "$ref": "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                nickname:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 去除首尾空白后不得为空或包含控制字符。
+                avatarData:
+                  type: string
+                  maxLength: 349551
+                  pattern: '^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+=*$'
+                  description: 解码后最大 256 KiB，宽高均不可超过 1024 像素。
+                skipProfile:
+                  type: boolean
+              oneOf:
+              - required: [skipProfile]
+                properties:
+                  skipProfile:
+                    const: true
+                maxProperties: 1
+              - anyOf:
+                - required: [nickname]
+                - required: [avatarData]
+                properties:
+                  skipProfile:
+                    const: false
+      responses:
+        '200':
+          "$ref": "#/components/responses/MyProfileResponse"
+        '400':
+          "$ref": "#/components/responses/Err400"
+        '401':
+          "$ref": "#/components/responses/Err401"
+        '403':
+          "$ref": "#/components/responses/Err403"
+        '409':
+          "$ref": "#/components/responses/Err409"
         '503':
           "$ref": "#/components/responses/Err503"
     patch:
@@ -5925,6 +6019,8 @@ paths:
                                     type: string
                                     description: 门店名称
                                 description: 下单时冻结的营业/计费规则
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -6959,6 +7055,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -7238,6 +7336,8 @@ paths:
                                 - timezone
                                 - merchantName
                                 - storeName
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -7478,6 +7578,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -7776,6 +7878,8 @@ paths:
                             - timezone
                             - merchantName
                             - storeName
+                          paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                          refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                           paymentMode:
                             type: string
                             enum:
@@ -8104,6 +8208,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -8384,6 +8490,8 @@ paths:
                                   storeName:
                                     type: string
                                     description: 门店名称
+                              paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                              refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                               paymentMode:
                                 type: string
                                 enum:
@@ -8605,6 +8713,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -8864,6 +8974,8 @@ paths:
                             - timezone
                             - merchantName
                             - storeName
+                          paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                          refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                           paymentMode:
                             type: string
                             enum:
@@ -9150,6 +9262,8 @@ paths:
                         - timezone
                         - merchantName
                         - storeName
+                      paymentChannel: {type: [string, 'null'], description: 成功收款流水渠道。无流水时为空，不使用 paymentMode 推断。}
+                      refundableCent: {type: integer, minimum: 0, description: 扣除已退和在途退款后可退金额（分）}
                       paymentMode:
                         type: string
                         enum:
@@ -13879,6 +13993,11 @@ paths:
                         - OFFLINE
                         - UNKNOWN
                         description: ONLINE/OFFLINE/UNKNOWN
+                      storeName:
+                        type: string
+                      orderId:
+                        type: [string, "null"]
+                        description: 当前用户在此入口可通行的预约编号，无有效预约时为空
                       supportsRemoteOpen:
                         type: boolean
                     required:
@@ -15545,6 +15664,7 @@ paths:
                           - windows
                           - lastError
                           - provider
+                      studioPasswordAvailable: {type: boolean, description: 当前订单存在可用且未使用的模拟门锁密码}
                       canRequestOpen:
                         type: boolean
                         description: 最终写接口仍重新鉴权

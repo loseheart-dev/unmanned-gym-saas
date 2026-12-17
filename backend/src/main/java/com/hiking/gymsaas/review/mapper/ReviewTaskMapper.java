@@ -24,13 +24,17 @@ public interface ReviewTaskMapper extends BaseMapper<ReviewTaskEntity> {
             typeHandler = JacksonTypeHandler.class))
     ReviewTaskEntity task(@Param("id") long id, @Param("merchantId") long merchantId);
 
+    @Select("SELECT * FROM review_task WHERE id=#{id} AND merchant_id=#{merchantId} FOR UPDATE")
+    @ResultMap("taskRow")
+    ReviewTaskEntity lockForAction(long id,long merchantId);
+
     @Select("SELECT version FROM visit_settlement WHERE visit_id = #{visitId}")
     Long settlementVersion(long visitId);
 
-    @Update("UPDATE review_task SET status = 'PROCESSING', updated_at = #{now} "
+    @Update("UPDATE review_task SET status = 'PROCESSING', assignee_admin_id=#{actor}, updated_at = #{now} "
             + "WHERE id = #{id} AND merchant_id = #{merchantId} AND status = 'OPEN' "
             + "AND updated_at = #{expected}")
-    int startProcessing(@Param("id") long id, @Param("merchantId") long merchantId,
+    int startProcessing(@Param("actor") long actor, @Param("id") long id, @Param("merchantId") long merchantId,
                         @Param("expected") LocalDateTime expected, @Param("now") LocalDateTime now);
 
     @Update("UPDATE review_task SET status = 'RESOLVED', resolution = #{resolution}, "
@@ -41,7 +45,7 @@ public interface ReviewTaskMapper extends BaseMapper<ReviewTaskEntity> {
                 @Param("expected") LocalDateTime expected, @Param("adminId") long adminId,
                 @Param("resolution") String resolution, @Param("now") LocalDateTime now);
 
-    @Update("UPDATE review_task SET evidence = CAST(#{evidence} AS JSON), updated_at = #{now} "
+    @Update("UPDATE review_task SET evidence = CAST(#{evidence} AS JSONB), updated_at = #{now} "
             + "WHERE id = #{id} AND merchant_id = #{merchantId}")
     int updateEvidence(@Param("id") long id, @Param("merchantId") long merchantId,
                        @Param("evidence") String evidence, @Param("now") LocalDateTime now);
@@ -50,7 +54,7 @@ public interface ReviewTaskMapper extends BaseMapper<ReviewTaskEntity> {
     @Select("SELECT COUNT(*) FROM device_operation WHERE merchant_id = #{merchantId} "
             + "AND status IN ('PENDING','RUNNING','UNKNOWN') "
             + "AND (order_id = #{orderId} OR visit_id = #{visitId} OR "
-            + "(#{orderId} IS NULL AND #{visitId} IS NULL AND user_id = #{userId})) FOR UPDATE")
+            + "(CAST(#{orderId} AS text) IS NULL AND CAST(#{visitId} AS text) IS NULL AND user_id = #{userId})) FOR UPDATE")
     long pendingDependencies(@Param("merchantId") long merchantId, @Param("orderId") Long orderId,
                              @Param("visitId") Long visitId, @Param("userId") Long userId);
 

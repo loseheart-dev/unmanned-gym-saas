@@ -105,4 +105,7 @@ public class BookingOrder {
     // 由数据库UTC会话生成，避免应用时间覆盖事实创建/更新时间。
     @TableField(value = "updated_at", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
+
+    @TableField("manual_cancel")
+    private Boolean manualCancel;
 }

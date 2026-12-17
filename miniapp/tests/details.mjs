@@ -43,14 +43,12 @@ test('产品详情与购卡退款金额相抵',()=>{
   post('/member-cards/'+c.id+'/refund-request')
   assert.equal(summarize(month()).net,0)
 })
-test('未同意和重复授权被阻止，撤销后可查状态',()=>{
+test('只允许查询和撤销历史人脸授权，不再新增',()=>{
   const path='/face-profiles'
-  const policy=api('/merchants/1/face-consent')
-  const body={merchantId:'1',consentVersion:policy.consentVersion}
-  assert.throws(()=>post(path,body))
-  body.consentAccepted=true
-  const face=post(path,body)
-  assert.throws(()=>post(path,body))
+  const face={id:'42',merchantId:'1',status:'ACTIVE'}
+  db={orders:[],cards:[],visits:[],faces:[face]}
+  assert.throws(()=>post(path,{merchantId:'1',consentVersion:'demo-v1',consentAccepted:true}))
+  assert.deepEqual(api(path).items,[face])
   assert.equal(api(path+'?merchantId=2').total,0)
   api(path+'/'+face.id,{},'DELETE')
   assert.equal(api(path+'/'+face.id).status,'DELETED')
@@ -63,4 +61,14 @@ test('模拟绑定不持久化授权码，信用事件可追溯',()=>{
   assert.equal(api('/me').phoneCode,undefined)
   const m=api('/merchant-relations').items[0]
   assert.equal(api('/merchants/'+m.merchantId+'/relationship').creditScore,api('/merchants/1/credit-events').items[0].scoreDelta)
+})
+test('购卡账单使用卡编号查询实际收退款，申诉使用支付编号',()=>{
+  const c=post('/member-cards',{productId:'1'})
+  post('/member-cards/'+c.id+'/mock-payment')
+  post('/member-cards/'+c.id+'/refund-request')
+  const purchase=month().find(x=>x.kind==='CARD_PURCHASE')
+  const payments=api('/support/payments?memberCardId='+purchase.id)
+  assert.deepEqual(payments.map(x=>x.kind),['REFUND','RECEIPT'])
+  assert.notEqual(payments[1].id,c.id)
+  assert.deepEqual(api('/support/payments?paymentId='+payments[0].id),[payments[0]])
 })

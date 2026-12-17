@@ -12,10 +12,13 @@ public final class OrderViews {
                         long baseAmountCent, OffsetDateTime payDeadline, String status, boolean capacityHeld,
                         OffsetDateTime confirmedAt, String cancelStage, OffsetDateTime cancelRequestedAt,
                         OffsetDateTime cancelledAt, String cancelReason, boolean reviewRequired,
-                        JsonNode ruleSnapshot, String paymentMode, String memberCardId) { }
+                        JsonNode ruleSnapshot, String paymentMode, String memberCardId,
+                        String paymentChannel, long refundableCent) { }
 
     public record Payment(String id, String paymentNo, String kind, String channel, long amountCent,
                           String status, OffsetDateTime completedAt) { }
 
     public record OrderConfirmation(Order order, Payment payment, boolean zeroAmount) { }
+
+    public record Batch(java.util.List<OrderConfirmation> items) {}
 }

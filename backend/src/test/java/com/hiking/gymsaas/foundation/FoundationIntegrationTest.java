@@ -53,7 +53,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(properties = {"app.studio.enabled=true","app.wechat.app-id=studio-test"}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc(print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "FOUNDATION_DB_URL", matches = ".+")
@@ -136,10 +136,10 @@ class FoundationIntegrationTest {
                 jdbc.update("""
                         INSERT INTO device_event(merchant_id,store_id,device_id,dedup_key,event_type,occurred_at,received_at,
                           payload_summary,processing_status,attempts,lease_until)
-                        VALUES(?,?,?,?,'OPEN_RESULT',?,UTC_TIMESTAMP(3),
-                          JSON_OBJECT('mock',CAST('true' AS JSON),'operationId',?,'result','SUCCEEDED'),
-                          'PROCESSING',1,UTC_TIMESTAMP(3)-INTERVAL 1 SECOND)
-                        """,merchantA,store,entry,prefix+"-ack",java.sql.Timestamp.from(at),id);
+                        VALUES(?,?,?,?,'OPEN_RESULT',?,LOCALTIMESTAMP(3),
+                          jsonb_build_object('mock',CAST('true' AS JSONB),'operationId',?::bigint,'result','SUCCEEDED'),
+                          'PROCESSING',1,LOCALTIMESTAMP(3)-INTERVAL '1 SECOND')
+                        """,merchantA,store,entry,prefix+"-ack",java.time.LocalDateTime.ofInstant(at,java.time.ZoneOffset.UTC),id);
                 deviceEvents.recoverEvents();
             }
             var evidence=visitHttp("POST",events,tokenA,receipt,202,true);
@@ -151,7 +151,7 @@ class FoundationIntegrationTest {
                 assertEquals(0,count("SELECT COUNT(*) FROM visit_session WHERE store_id=?",store));
                 if (!source.equals("AUTO_FAILED")) {
                     assertEquals("UNMATCHED",evidence.path("processingStatus").asText());
-                    assertEquals(1,count("SELECT COUNT(*) FROM review_task WHERE business_key=CONCAT('DEVICE_EVENT:',?)",evidence.path("eventId").asText()));
+                    assertEquals(1,count("SELECT COUNT(*) FROM review_task WHERE business_key=CONCAT('DEVICE_EVENT:',?::text)",evidence.path("eventId").asText()));
                 }
                 return;
             }
@@ -187,7 +187,7 @@ class FoundationIntegrationTest {
         visitHttp("GET",path,tokenB,null,404,false);
         jdbc.update("""
                 INSERT INTO review_task(merchant_id,store_id,user_id,visit_id,category,business_key,evidence,status,resolution,resolved_by,resolved_at)
-                VALUES(?,?,?,?,'OTHER',UUID(),JSON_OBJECT(),'RESOLVED','已核实',?,UTC_TIMESTAMP(3))
+                VALUES(?,?,?,?,'OTHER',gen_random_uuid()::text,jsonb_build_object(),'RESOLVED','已核实',?,LOCALTIMESTAMP(3))
                 """,merchantA,store,user,visit,adminA);
         String review=jdbc.queryForObject("SELECT id FROM review_task WHERE visit_id=? AND status='RESOLVED'",String.class,visit);
         var adjustment=Map.of("expectedVersion",1,"reviewTaskId",review,"adjustmentCent",100,"reason","已核实调整");
@@ -212,10 +212,9 @@ class FoundationIntegrationTest {
     void cancellationRecalculatesCredentialTarget(String scenario) throws Exception {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE id=?", store);
-        String customer = customerLogin("CUSTOMER_A");
+        String customer = bookingCustomer();
         var start = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(2).withNano(0);
         boolean shared = scenario.equals("SHARED");
-        // Each case uses the same fixture customer, so choose disjoint store slots.
         start = start.toLocalDate().atStartOfDay().plusHours(List.of("LAST","SHARED","UNKNOWN","ROLLBACK","NEVER_GRANTED","STALE","COUNT_CARD","MONTH_CARD").indexOf(scenario) * 4L);
         boolean byCard = scenario.endsWith("_CARD");
         long order = byCard ? cardOrder(customer, store, start.plusHours(1), scenario)
@@ -228,7 +227,7 @@ class FoundationIntegrationTest {
             basis.add(Long.toString(paidOrder(customer, store, start.plusHours(2))));
         }
         jdbc.update("INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,"
-                + "provider_device_id,capabilities,mock_scenario) VALUES(?,?,'test','ACCESS','ENTRY','MOCK',?,?,JSON_OBJECT(),?)",
+                + "provider_device_id,capabilities,mock_scenario) VALUES(?,?,'test','ACCESS','ENTRY','MOCK',?,?,jsonb_build_object(),?)",
                 merchantA, store, prefix, prefix, scenario.equals("STALE") ? "DELAYED_EVENT" :
                         scenario.equals("UNKNOWN") ? "EXECUTED_TIMEOUT" : "SUCCESS");
         long device = jdbc.queryForObject("SELECT id FROM device WHERE store_id=?", Long.class, store);
@@ -247,7 +246,7 @@ class FoundationIntegrationTest {
         Map<String,String> input = Map.of("reason", "test cancellation");
         if (shared) {
             jdbc.update("INSERT INTO review_task(merchant_id,store_id,user_id,order_id,category,business_key,evidence) "
-                    + "VALUES(?,?,?,?,'OTHER',?,JSON_OBJECT())", merchantA, store, user, order, prefix);
+                    + "VALUES(?,?,?,?,'OTHER',?,jsonb_build_object())", merchantA, store, user, order, prefix);
             long task = jdbc.queryForObject("SELECT id FROM review_task WHERE business_key=?", Long.class, prefix);
             path = "/admin/orders/" + order + "/cancellation";
             actor = tokenA;
@@ -268,10 +267,10 @@ class FoundationIntegrationTest {
             jdbc.update("UPDATE store_slot SET reserved_count=1 WHERE id=?",slot);
         }
         if (scenario.equals("UNKNOWN")) {
-            jdbc.update("UPDATE booking_order SET cancel_requested_at=UTC_TIMESTAMP(3)-INTERVAL 6 MINUTE WHERE id=?", order);
+            jdbc.update("UPDATE booking_order SET cancel_requested_at=LOCALTIMESTAMP(3)-INTERVAL '6 MINUTE' WHERE id=?", order);
         }
         if (scenario.equals("STALE")) {
-            jdbc.update("UPDATE device_operation SET status='SUCCEEDED',executed_at=UTC_TIMESTAMP(3) WHERE order_id=?", order);
+            jdbc.update("UPDATE device_operation SET status='SUCCEEDED',executed_at=LOCALTIMESTAMP(3) WHERE order_id=?", order);
             jdbc.update("UPDATE access_credential SET observed_status='REVOKED',observed_generation=1 WHERE id=?", credential);
             expiry.resumeCancellations();
             assertEquals(0, refundCount(order));
@@ -346,7 +345,7 @@ class FoundationIntegrationTest {
                     .header("Idempotency-Key",prefix+"-insufficient").contentType("application/json").content(json.writeValueAsString(Map.of("channel","WALLET"))))
                     .andExpect(status().isConflict());
             assertEquals(0,count("SELECT COUNT(*) FROM payment_record WHERE order_id=?",order));
-            jdbc.update("INSERT INTO wallet_account(user_id,balance_cent) VALUES(?,3000) ON DUPLICATE KEY UPDATE balance_cent=3000",user);
+            jdbc.update("INSERT INTO wallet_account(user_id,balance_cent) VALUES(?,3000) ON CONFLICT(user_id) DO UPDATE SET balance_cent=3000",user);
         }
         mvc.perform(post("/app/orders/"+order+"/mock-payment").header("Authorization",bearer(customer))
                 .header("Idempotency-Key",prefix+"-pay-"+slot).contentType("application/json").content(wallet ? json.writeValueAsString(Map.of("channel","WALLET")) : "{}")).andExpect(status().isOk());
@@ -377,9 +376,7 @@ class FoundationIntegrationTest {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE id=?", store);
         boolean deviceEntry = !source.equals("SELF_CONFIRM");
-        jdbc.update("INSERT INTO customer_user(wx_app_id,openid) VALUES('visit-fixture',?)",prefix);
-        long customerId=jdbc.queryForObject("SELECT id FROM customer_user WHERE wx_app_id='visit-fixture' AND openid=?",Long.class,prefix);
-        String customer=testTokens.issue(identities.load(Identity.Type.CUSTOMER,customerId));
+        String customer=bookingCustomer();
         var start = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusDays(2);
         long first = paidOrder(customer,store,start,source.equals("WALLET"));
         long second = paidOrder(customer,store,start.plusHours(1));
@@ -387,33 +384,33 @@ class FoundationIntegrationTest {
         var activeStart = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).minusMinutes(2);
         for (long order : List.of(first, second)) {
             var slotStart = order == first ? activeStart : activeStart.plusHours(1);
-            jdbc.update("UPDATE store_slot s JOIN booking_order b ON b.slot_id=s.id SET s.start_at=?,s.end_at=? WHERE b.id=?",
+            jdbc.update("UPDATE store_slot s SET start_at=?,end_at=? FROM booking_order b WHERE b.slot_id=s.id AND b.id=?",
                     slotStart,slotStart.plusHours(1),order);
             jdbc.update("UPDATE booking_order SET start_at=?,end_at=?,pay_deadline=? WHERE id=?",slotStart,slotStart.plusHours(1),slotStart,order);
         }
         for (var direction : List.of("ENTRY","EXIT")) {
             jdbc.update("INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,"
-                    + "provider_device_id,scan_code,capabilities) VALUES(?,?,'mock','ACCESS',?,'MOCK',?,?,?,JSON_OBJECT('remoteOpen',true))",
+                    + "provider_device_id,scan_code,capabilities) VALUES(?,?,'mock','ACCESS',?,'MOCK',?,?,?,jsonb_build_object('remoteOpen',true))",
                     merchantA,store,direction,prefix,direction,prefix+direction);
         }
         for (String kind : List.of("LIGHT","CAMERA")) {
-            jdbc.update("INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,provider_device_id,capabilities) VALUES(?,?,?,?,'ENVIRONMENT','MOCK',?,?,JSON_OBJECT())",merchantA,store,kind,kind,prefix,kind);
+            jdbc.update("INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,provider_device_id,capabilities) VALUES(?,?,?,?,'ENVIRONMENT','MOCK',?,?,jsonb_build_object())",merchantA,store,kind,kind,prefix,kind);
         }
-        if (source.equals("MINUTE_REFUND")) jdbc.update("UPDATE store SET message_health='HEALTHY',last_human_alarm_at=UTC_TIMESTAMP(3)-INTERVAL 20 MINUTE,last_message_observed_at=UTC_TIMESTAMP(3) WHERE id=?",store);
+        if (source.equals("MINUTE_REFUND")) jdbc.update("UPDATE store SET message_health='HEALTHY',last_human_alarm_at=LOCALTIMESTAMP(3)-INTERVAL '20 MINUTE',last_message_observed_at=LOCALTIMESTAMP(3) WHERE id=?",store);
         long entry = jdbc.queryForObject("SELECT id FROM device WHERE scan_code=?",Long.class,prefix+"ENTRY");
         long exit = jdbc.queryForObject("SELECT id FROM device WHERE scan_code=?",Long.class,prefix+"EXIT");
         jdbc.update("UPDATE device SET online_status='ONLINE' WHERE store_id=?",store);
         visitHttp("POST","/app/orders/"+first+"/open-requests",customer,Map.of("scanCode",prefix+"ENTRY"),409,false);
         jdbc.update("INSERT INTO access_credential(merchant_id,store_id,user_id,device_id,credential_type,generation,observed_generation,observed_status) VALUES(?,?,?,?,'QR',1,1,'ACTIVE')",merchantA,store,user,entry);
         long cred=jdbc.queryForObject("SELECT id FROM access_credential WHERE device_id=?",Long.class,entry);
-        jdbc.update("INSERT INTO credential_window(merchant_id,store_id,user_id,credential_id,generation,valid_from,valid_to,basis_order_ids) VALUES(?,?,?,?,1,?,?,JSON_ARRAY(?,?))",merchantA,store,user,cred,activeStart.minusMinutes(5),activeStart.plusHours(2),Long.toString(first),Long.toString(second));
-        if (source.equals("FIXED")) jdbc.update("UPDATE booking_order SET rule_snapshot=JSON_REMOVE(rule_snapshot,'$.basePricingMode') WHERE id=?",first);
+        jdbc.update("INSERT INTO credential_window(merchant_id,store_id,user_id,credential_id,generation,valid_from,valid_to,basis_order_ids) VALUES(?,?,?,?,1,?,?,jsonb_build_array(?::text,?::text))",merchantA,store,user,cred,activeStart.minusMinutes(5),activeStart.plusHours(2),Long.toString(first),Long.toString(second));
+        if (source.equals("FIXED")) jdbc.update("UPDATE booking_order SET rule_snapshot=(rule_snapshot - 'basePricingMode') WHERE id=?",first);
         if (source.equals("MINUTE_REFUND")) {
             String path="/app/orders/"+first+"/open-requests";
             var scan=Map.of("scanCode",prefix+"ENTRY");
-            jdbc.update("UPDATE booking_order SET start_at=UTC_TIMESTAMP(3)+INTERVAL 6 MINUTE WHERE id=?",first);
+            jdbc.update("UPDATE booking_order SET start_at=LOCALTIMESTAMP(3)+INTERVAL '6 MINUTE' WHERE id=?",first);
             visitHttp("POST",path,customer,scan,409,false);
-            jdbc.update("UPDATE booking_order SET start_at=UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE WHERE id=?",first);
+            jdbc.update("UPDATE booking_order SET start_at=LOCALTIMESTAMP(3)+INTERVAL '5 MINUTE' WHERE id=?",first);
             jdbc.update("UPDATE access_credential SET generation=2 WHERE id=?",cred);
             visitHttp("POST",path,customer,scan,409,false);
             jdbc.update("UPDATE access_credential SET generation=1 WHERE id=?",cred);
@@ -422,7 +419,7 @@ class FoundationIntegrationTest {
         }
         if (source.equals("SPLIT")) {
             jdbc.update("UPDATE payment_record SET amount_cent=200 WHERE order_id=?",first);
-            jdbc.update("INSERT INTO payment_record(merchant_id,user_id,payment_no,order_id,business_key,kind,channel,amount_cent,status,completed_at) VALUES(?,?,UUID(),?,UUID(),'RECEIPT','MOCK',800,'SUCCEEDED',UTC_TIMESTAMP(3))",merchantA,user,first);
+            jdbc.update("INSERT INTO payment_record(merchant_id,user_id,payment_no,order_id,business_key,kind,channel,amount_cent,status,completed_at) VALUES(?,?,gen_random_uuid()::text,?,gen_random_uuid()::text,'RECEIPT','MOCK',800,'SUCCEEDED',LOCALTIMESTAMP(3))",merchantA,user,first);
         }
         if (source.startsWith("AUTO_")) {
             assertAutoEntry(source,first,store,user,entry,cred,customer,prefix);
@@ -489,7 +486,7 @@ class FoundationIntegrationTest {
             String exitPath = "/dev/mock/devices/"+exit+"/events";
             if (source.equals("CONTIGUOUS")) {
                 // Advance the synthetic slot boundary within this visit.
-                var boundary = jdbc.queryForObject("SELECT UTC_TIMESTAMP(3)",java.time.LocalDateTime.class);
+                var boundary = jdbc.queryForObject("SELECT LOCALTIMESTAMP(3) - INTERVAL '1 second'",java.time.LocalDateTime.class);
                 jdbc.update("UPDATE booking_order SET end_at=? WHERE id=?",boundary,first);
                 jdbc.update("UPDATE booking_order SET start_at=?,pay_deadline=? WHERE id=?",boundary,boundary,second);
                 var exitSecond = Map.of("eventType","EXIT","eventKey",prefix+"-end","occurredAt",java.time.Instant.now().toString(),
@@ -507,12 +504,12 @@ class FoundationIntegrationTest {
                 late.put("eventKey",prefix+"-late");
                 var evidence = visitHttp("POST",exitPath,tokenA,late,202,true);
                 assertEquals("UNMATCHED",evidence.path("processingStatus").asText());
-                assertEquals(1,count("SELECT COUNT(*) FROM review_task WHERE business_key=CONCAT('DEVICE_EVENT:',?)",evidence.path("eventId").asText()));
+                assertEquals(1,count("SELECT COUNT(*) FROM review_task WHERE business_key=CONCAT('DEVICE_EVENT:',?::text)",evidence.path("eventId").asText()));
                 assertEquals(1,count("SELECT COUNT(*) FROM visit_session WHERE id=? AND status='IN_STORE'",id));
             }
             if (source.equals("RECOVERY")) {
                 // A failed capacity projection must leave both the original visit and the inbox fact recoverable.
-                jdbc.update("UPDATE booking_order SET capacity_held=0 WHERE id=?",first);
+                jdbc.update("UPDATE booking_order SET capacity_held=FALSE WHERE id=?",first);
                 try {
                     visitHttp("POST","/dev/mock/devices/"+exit+"/events",tokenA,exitEvent,202,true);
                 } finally {
@@ -522,11 +519,11 @@ class FoundationIntegrationTest {
                         () -> assertEquals(1,count("SELECT COUNT(*) FROM device_event WHERE device_id=? AND dedup_key=?",exit,prefix+"-exit"),"durable inbox")
                     );
                 }
-                jdbc.update("UPDATE booking_order SET capacity_held=1 WHERE id=?",first);
+                jdbc.update("UPDATE booking_order SET capacity_held=TRUE WHERE id=?",first);
                 long event=jdbc.queryForObject("SELECT id FROM device_event WHERE device_id=? AND dedup_key=?",Long.class,exit,prefix+"-exit");
                 assertEquals(1,count("SELECT COUNT(*) FROM device_event WHERE id=? AND processing_status='FAILED' AND attempts=1",event));
                 // A worker stopped after claiming this event; another worker may reclaim its expired lease.
-                jdbc.update("UPDATE device_event SET processing_status='PROCESSING',lease_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?",event);
+                jdbc.update("UPDATE device_event SET processing_status='PROCESSING',lease_until=LOCALTIMESTAMP(3)-INTERVAL '1 SECOND' WHERE id=?",event);
                 deviceEvents.recoverEvents();
                 deviceEvents.recoverEvents();
                 assertEquals(1,count("SELECT COUNT(*) FROM device_event WHERE id=? AND processing_status='PROCESSED' AND attempts=2",event));
@@ -568,16 +565,16 @@ class FoundationIntegrationTest {
             () -> assertEquals(1,count("SELECT COUNT(*) FROM visit_order WHERE visit_id=? AND order_id=? AND used_to IS NOT NULL",id,first),"visit coverage"),
             () -> assertEquals(1,count("SELECT COUNT(*) FROM settlement_revision r JOIN visit_settlement s ON s.id=r.settlement_id WHERE s.visit_id=?",id)),
             () -> assertEquals("FINISHED",jdbc.queryForObject("SELECT status FROM booking_order WHERE id=?",String.class,first)),
-            () -> assertEquals(1,count("SELECT COUNT(*) FROM booking_order o JOIN store_slot s ON s.id=o.slot_id WHERE o.id=? AND o.capacity_held=1 AND s.reserved_count=1",first)),
+            () -> assertEquals(1,count("SELECT COUNT(*) FROM booking_order o JOIN store_slot s ON s.id=o.slot_id WHERE o.id=? AND o.capacity_held=TRUE AND s.reserved_count=1",first)),
             () -> assertEquals("RESERVED",jdbc.queryForObject("SELECT status FROM booking_order WHERE id=?",String.class,second)),
             () -> assertEquals(1,finish.at("/visit/usedOrderIds").size(),"only this visit's used orders")
         );
-        assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE credential_id=? AND generation=2 AND request_summary->>'$.source'='VISIT_FINISH'",cred));
-        assertEquals(1,count("SELECT COUNT(*) FROM credential_window WHERE credential_id=? AND generation=2 AND JSON_CONTAINS(basis_order_ids,JSON_QUOTE(?)) AND NOT JSON_CONTAINS(basis_order_ids,JSON_QUOTE(?))",cred,""+second,""+first));
+        assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE credential_id=? AND generation=2 AND request_summary->>'source'='VISIT_FINISH'",cred));
+        assertEquals(1,count("SELECT COUNT(*) FROM credential_window WHERE credential_id=? AND generation=2 AND basis_order_ids @> jsonb_build_array(?::text) AND NOT basis_order_ids @> jsonb_build_array(?::text)",cred,""+second,""+first));
         if (source.equals("MINUTE_REFUND")) {
-            assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_OFF' AND next_attempt_at>=created_at+INTERVAL 299 SECOND",store));
-            jdbc.update("UPDATE store SET last_human_alarm_at=UTC_TIMESTAMP(3) WHERE id=?",store);
-            jdbc.update("UPDATE device_operation SET next_attempt_at=UTC_TIMESTAMP(3) WHERE store_id=? AND action='LIGHT_OFF'",store);
+            assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_OFF' AND next_attempt_at>=created_at+INTERVAL '299 SECOND'",store));
+            jdbc.update("UPDATE store SET last_human_alarm_at=LOCALTIMESTAMP(3) WHERE id=?",store);
+            jdbc.update("UPDATE device_operation SET next_attempt_at=LOCALTIMESTAMP(3) WHERE store_id=? AND action='LIGHT_OFF'",store);
             deviceEvents.recoverEvents();
             assertEquals(1,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_OFF' AND status='SUPERSEDED'",store));
         } else assertEquals(0,count("SELECT COUNT(*) FROM device_operation WHERE store_id=? AND action='LIGHT_OFF'",store));
@@ -591,12 +588,12 @@ class FoundationIntegrationTest {
     void legacyVisitWithoutUsageEvidenceLeavesForReview() throws Exception {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE id=?",store);
-        String customer = customerLogin("CUSTOMER_B");
-        var start = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusDays(3);
+        String customer = bookingCustomer();
+        var start = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusDays(3);
         long order = paidOrder(customer,store,start);
         jdbc.update("""
             INSERT INTO visit_session(merchant_id,store_id,user_id,visit_no,entry_at,entry_source,authorized_end_at,last_order_id)
-            SELECT merchant_id,store_id,user_id,?,UTC_TIMESTAMP(3),'SELF_CONFIRM',end_at,id FROM booking_order WHERE id=?
+            SELECT merchant_id,store_id,user_id,?,LOCALTIMESTAMP(3),'SELF_CONFIRM',end_at,id FROM booking_order WHERE id=?
             """,prefix,order);
         long visit = jdbc.queryForObject("SELECT id FROM visit_session WHERE visit_no=?",Long.class,prefix);
         var result = visitHttp("POST","/app/visits/"+visit+"/finish",customer,null,200,false);
@@ -611,7 +608,7 @@ class FoundationIntegrationTest {
     void bookingEnforcesWindowAndReadsCurrentEligibility() throws Exception {
         long store = insertStore(merchantA);
         jdbc.update("UPDATE store SET status='OPEN' WHERE id=?", store);
-        String customer = customerLogin("CUSTOMER_A");
+        String customer = bookingCustomer();
         var cutoff = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(6).atTime(16, 0);
         long order = 0;
         for (var start : List.of(cutoff.minusHours(3), cutoff)) {
@@ -630,11 +627,11 @@ class FoundationIntegrationTest {
         }
         long user = jdbc.queryForObject("SELECT user_id FROM booking_order WHERE id=?", Long.class, order);
         jdbc.update("INSERT INTO visit_session(merchant_id,store_id,user_id,visit_no,entry_at,entry_source,"
-                + "authorized_end_at,last_order_id) VALUES(?,?,?,?,UTC_TIMESTAMP(3),'DEVICE',"
-                + "UTC_TIMESTAMP(3)+INTERVAL 1 HOUR,?)", merchantA, store, user, prefix, order);
+                + "authorized_end_at,last_order_id) VALUES(?,?,?,?,LOCALTIMESTAMP(3),'DEVICE',"
+                + "LOCALTIMESTAMP(3)+INTERVAL '1 HOUR',?)", merchantA, store, user, prefix, order);
         long visit = jdbc.queryForObject("SELECT id FROM visit_session WHERE visit_no=?", Long.class, prefix);
         jdbc.update("INSERT INTO visit_settlement(merchant_id,store_id,user_id,visit_id,calculation_snapshot) "
-                + "VALUES(?,?,?,?,JSON_OBJECT())", merchantA, store, user, visit);
+                + "VALUES(?,?,?,?,jsonb_build_object())", merchantA, store, user, visit);
         var mapper = sql.getMapper(com.hiking.gymsaas.booking.mapper.BookingMapper.class);
         var before = new org.springframework.transaction.support.TransactionTemplate(manager);
         var writer = new org.springframework.transaction.support.TransactionTemplate(manager);
@@ -836,7 +833,7 @@ class FoundationIntegrationTest {
         mvc.perform(patch("/admin/merchant").header("Authorization", bearer(token)).contentType("application/json")
                 .content("{\"name\":\"forbidden\",\"reason\":\"test\"}"))
                 .andExpect(status().isForbidden());
-        jdbc.update("UPDATE admin_user SET permissions=JSON_ARRAY() WHERE id=?", operator);
+        jdbc.update("UPDATE admin_user SET permissions=jsonb_build_array() WHERE id=?", operator);
         mvc.perform(get("/admin/audit-events").header("Authorization", bearer(token))).andExpect(status().isForbidden());
     }
 
@@ -1119,10 +1116,106 @@ class FoundationIntegrationTest {
     }
 
     @Test
-    void redisRateLimitsAreAtomicAndDoNotPersistRawIdentifiers() {
+    void postgresRateLimitsAreAtomicAndDoNotPersistRawIdentifiers() {
         String identifier = prefix + "-rate-test";
         for (int i = 0; i < 3; i++) limiter.check("test", identifier, 3, 60);
         assertEquals(ErrorCode.RATE_LIMITED, assertThrows(BusinessException.class, () -> limiter.check("test", identifier, 3, 60)).code());
+    }
+
+    @Test
+    void appealsRequireOwnedSuccessfulPaymentAndItsOriginalStore() throws Exception {
+        long store=insertStore(merchantA), other=insertStore(merchantA);
+        jdbc.update("UPDATE store SET status='OPEN' WHERE merchant_id=?",merchantA);
+        var user=bookingCustomer();
+        long order=paidOrder(user,store,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusDays(2),true);
+        long payment=jdbc.queryForObject("SELECT id FROM payment_record WHERE order_id=?",Long.class,order);
+        var raw=mvc.perform(get("/admin/orders/"+order).header("Authorization",bearer(tokenA)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals("WALLET",json.readTree(raw).at("/data/paymentChannel").asText());
+        assertEquals(1000,json.readTree(raw).at("/data/refundableCent").asLong());
+        jdbc.update("UPDATE store SET status='CLOSED' WHERE id=?",store);
+        raw=mvc.perform(get("/app/support/stores?orderId="+order).header("Authorization",bearer(user)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(store,json.readTree(raw).at("/data/0/id").asLong());
+        raw=mvc.perform(get("/app/support/payments?paymentId="+payment).header("Authorization",bearer(user)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(store,json.readTree(raw).at("/data/0/storeId").asLong());
+        for (long id : List.of(other,store)) {
+            mvc.perform(post("/app/support").header("Authorization",bearer(user))
+                    .header("Idempotency-Key",prefix+"-appeal-"+id).contentType("application/json")
+                    .content(json.writeValueAsString(Map.of("category","APPEAL","storeId",id,"paymentId",payment,"description","核对余额"))))
+                    .andExpect(id==store?status().isCreated():status().isNotFound());
+        }
+        mvc.perform(post("/app/support").header("Authorization",bearer(user))
+                .header("Idempotency-Key",prefix+"-no-payment").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("category","APPEAL","storeId",store,"orderId",order,"description","核对余额"))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void serviceRequestsRespectStoreTenantAndCustomerBoundaries() throws Exception {
+        long store=insertStore(merchantA), other=insertStore(merchantA);
+        jdbc.update("UPDATE store SET status='OPEN' WHERE merchant_id=?",merchantA);
+        var user=customerLogin("CUSTOMER_A");
+        var request=post("/app/support").header("Authorization",bearer(user))
+                .header("Idempotency-Key",prefix+"-service").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("category","FAULT","storeId",store,"description","门禁无法响应")));
+        String raw=mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id=json.readTree(raw).at("/data/id").asLong();
+        mvc.perform(get("/app/support/"+id).header("Authorization",bearer(customerLogin("CUSTOMER_B"))))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/admin/support/"+id).header("Authorization",bearer(tokenB))).andExpect(status().isNotFound());
+        var old=login("operator");
+        var role=mvc.perform(post("/admin/team/roles").header("Authorization",bearer(tokenA))
+                .header("Idempotency-Key",prefix+"-role").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("name","值班","permissions",List.of("STORE_READ","STORE_CONTROL","REVIEW_READ","REVIEW_HANDLE")))))
+                .andExpect(status().isOk()).andReturn();
+        var roleId=json.readTree(role.getResponse().getContentAsString()).at("/data/id").asLong();
+        mvc.perform(put("/admin/team/staff/"+operator).header("Authorization",bearer(tokenA))
+                .header("Idempotency-Key",prefix+"-scope").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("roleId",roleId,"storeIds",List.of(other),"version",0))))
+                .andExpect(status().isOk());
+        mvc.perform(get("/admin/me").header("Authorization",bearer(old))).andExpect(status().isUnauthorized());
+        var scoped=login("operator");
+        mvc.perform(get("/admin/stores").header("Authorization",bearer(scoped))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1)).andExpect(jsonPath("$.data.items[0].id").value(Long.toString(other)));
+        mvc.perform(get("/admin/support/"+id).header("Authorization",bearer(scoped))).andExpect(status().isNotFound());
+        mvc.perform(put("/admin/support/stores/"+store).header("Authorization",bearer(scoped))
+                .header("Idempotency-Key",prefix+"-write").contentType("application/json").content("{\"phone\":\"0571-12345678\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/admin/merchant/credit").header("Authorization",bearer(scoped))).andExpect(status().isForbidden());
+        mvc.perform(get("/admin/support/"+id).header("Authorization",bearer(tokenA))).andExpect(status().isOk());
+    }
+
+    @Test
+    void adjacentSlotsAreOneIdempotentTransactionWithIndependentOrders() throws Exception {
+        long store=insertStore(merchantA);
+        jdbc.update("UPDATE store SET status='OPEN' WHERE id=?",store);
+        String token=bookingCustomer();
+        var start=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(5).atTime(3,17);
+        for(int i=0;i<3;i++) {
+            jdbc.update("INSERT INTO store_slot(merchant_id,store_id,start_at,end_at,capacity,price_cent) VALUES(?,?,?,?,10,1000)",
+                    merchantA,store,start.plusHours(i),start.plusHours(i+1));
+        }
+        var slots=jdbc.queryForList("SELECT id FROM store_slot WHERE store_id=? ORDER BY start_at",String.class,store);
+        for (int step:new int[]{0,1,2,2}) {
+            var request=post("/app/orders/batch").header("Authorization",bearer(token))
+                    .header("Idempotency-Key",prefix+"-batch"+step).contentType("application/json")
+                    .content(json.writeValueAsString(Map.of("slotIds",List.of(slots.get(0),slots.get(step==0?2:1)),
+                            "benefitType","TIME_FEE","channel","MOCK","expectedAmountCent",step==1?1900:2000)));
+            mvc.perform(request).andExpect(status().is(step==0?422:step==1?409:201));
+            assertEquals(step<2?0:2,count("SELECT SUM(reserved_count) FROM store_slot WHERE store_id=?",store));
+            assertEquals(step<2?0:2,count("SELECT COUNT(*) FROM payment_record WHERE merchant_id=? AND kind='RECEIPT'",merchantA));
+        }
+        long id=count("SELECT MIN(id) FROM booking_order WHERE store_id=?",store);
+        mvc.perform(post("/admin/orders/"+id+"/manual-cancellation").header("Authorization",bearer(tokenA))
+                .header("Idempotency-Key",prefix+"-cancel").contentType("application/json").content("{\"reason\":\"场馆检修\"}"))
+                .andExpect(status().isAccepted());
+        mvc.perform(get("/admin/merchant/credit").header("Authorization",bearer(tokenA)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.score").value(98));
+        mvc.perform(get("/admin/merchant/credit-events").header("Authorization",bearer(tokenB)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        assertEquals(1,count("SELECT SUM(reserved_count) FROM store_slot WHERE store_id=?",store));
     }
 
     private long insertMerchant(String name) {
@@ -1136,8 +1229,76 @@ class FoundationIntegrationTest {
         return jdbc.queryForObject("SELECT id FROM admin_user WHERE username=?", Long.class, prefix + suffix);
     }
 
+    @Test
+    void studioClipsRequireScopedAdministratorAndRejectUnboundedUploads() throws Exception {
+        long store = insertStore(merchantA);
+        jdbc.update("""
+            INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,
+                provider_device_id,capabilities,online_status)
+            VALUES(?,?,'Camera','CAMERA','INDOOR','MOCK',?,'video','{}','ONLINE')
+            """,merchantA,store,prefix);
+        String base="/admin/studio/"+store+"/video/";
+        String op=login("operator");
+        visitHttp("GET",base+"clips",op,null,403,false);
+        visitHttp("GET",base+"clips",tokenB,null,404,false);
+        visitHttp("GET",base+"clips",tokenA,null,200,false);
+        mvc.perform(post(base+"clips").contentType("video/webm").content(new byte[32])
+                .header("Authorization",bearer(tokenA))).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(post(base+"clips").contentType("video/webm").content(new byte[2097153])
+                .header("Authorization",bearer(tokenA))).andExpect(status().isPayloadTooLarge());
+        jdbc.update("UPDATE admin_user SET store_scope='[]' WHERE id=?",adminA);
+        visitHttp("GET",base+"clips",tokenA,null,404,false);
+        visitHttp("GET","/admin/studio/"+store+"/gates",tokenA,null,404,false);
+    }
+
+    @Test
+    void cameraStudioLinksPaidPassToOneGateAndSettles() throws Exception {
+        long store = insertStore(merchantA);
+        jdbc.update("UPDATE store SET status='OPEN',light_mode='AUTO' WHERE id=?", store);
+        jdbc.update("INSERT INTO customer_user(wx_app_id,openid) VALUES('studio-test',?)",prefix);
+        long user = jdbc.queryForObject("SELECT id FROM customer_user WHERE openid=? AND wx_app_id='studio-test'",Long.class,prefix);
+        String customer = testTokens.issue(identities.load(Identity.Type.CUSTOMER,user));
+        for (var kind : List.of("ACCESS","CAMERA","LIGHT")) {
+            jdbc.update("""
+                INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,
+                  provider_device_id,scan_code,capabilities,online_status)
+                VALUES(?,?,?,?,?,'MOCK',?,?,?,jsonb_build_object('remoteOpen',true),'ONLINE')
+                """,merchantA,store,kind,kind,kind.equals("ACCESS")?"ENTRY":"ENVIRONMENT",prefix,kind,prefix+kind);
+        }
+        String admin="/admin/studio/"+store+"/";
+        String gate=visitHttp("GET",admin+"gates",tokenA,null,200,false).at("/0/id").asText();
+        assertTrue(visitHttp("GET",admin+"gates",tokenB,null,200,false).isEmpty());
+        var seen=Map.of("gateId",gate,"person",true);
+        var quiet=Map.of("gateId",gate,"person",false);
+        visitHttp("POST",admin+"observe",tokenB,seen,404,false);
+        visitHttp("POST",admin+"observe",tokenA,seen,200,false);
+        assertEquals(1,visitHttp("POST",admin+"observe",tokenA,quiet,200,false).at("/status/alarms").asInt());
+        long order=paidOrder(customer,store,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).withNano(0).plusHours(1));
+        String path="/app/orders/"+order+"/";
+        assertFalse(visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false).hasNonNull("orderId"));
+        // Advance the fixture to its reserved interval, without inserting a credential.
+        jdbc.update("UPDATE booking_order SET start_at=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE',pay_deadline=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE' WHERE id=?",order);
+        jdbc.update("UPDATE credential_window SET valid_from=LOCALTIMESTAMP(3)-INTERVAL '1 MINUTE' WHERE store_id=?",store);
+        var point=visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false);
+        assertEquals(order,point.path("orderId").asLong());
+        assertEquals("fixture",point.path("storeName").asText());
+        var open=visitHttp("POST",path+"open-requests",customer,Map.of("scanCode",prefix+"ACCESS","startVisitOnSuccess",true),202,false);
+        deviceEvents.recoverEvents();
+        var status=visitHttp("POST",admin+"observe",tokenA,quiet,200,false).path("status");
+        assertTrue(status.path("opened").asBoolean());
+        assertTrue(status.path("lit").asBoolean());
+        assertEquals(1,status.path("occupants").asInt());
+        var finish=visitHttp("POST","/app/visits/"+open.path("visitId").asText()+"/finish",customer,Map.of(),200,false);
+        assertEquals("SETTLED",finish.at("/settlement/status").asText());
+        assertEquals(20,visitHttp("POST",admin+"observe",tokenA,quiet,200,false).path("remaining").asInt());
+        assertTrue(visitHttp("POST",admin+"observe",tokenA,seen,200,false).path("remaining").isNull());
+        deviceEvents.recoverEvents();
+        assertEquals(1,count("SELECT COUNT(*) FROM access_credential WHERE store_id=? AND observed_status='REVOKED' AND observed_generation=generation",store));
+        assertFalse(visitHttp("GET","/app/access-points/"+prefix+"ACCESS",customer,null,200,false).hasNonNull("orderId"));
+    }
+
     private long insertStore(long merchant) {
-        jdbc.update("INSERT INTO store(merchant_id,name,address,images,open_time,close_time,capacity) VALUES(?,'fixture','test',JSON_ARRAY(),'08:00:00','22:00:00',10)", merchant);
+        jdbc.update("INSERT INTO store(merchant_id,name,address,images,open_time,close_time,capacity) VALUES(?,'fixture','test',jsonb_build_array(),'08:00:00','22:00:00',10)", merchant);
         return jdbc.queryForObject("SELECT MAX(id) FROM store WHERE merchant_id=?", Long.class, merchant);
     }
 
@@ -1147,6 +1308,13 @@ class FoundationIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.expiresIn").value(7200))
                 .andExpect(jsonPath("$.data.refreshToken").doesNotExist()).andReturn();
         return json.readTree(result.getResponse().getContentAsString()).path("data").path("accessToken").asText();
+    }
+
+    // Reservation windows span merchants and survive repeated runs on the same foundation database.
+    private String bookingCustomer() {
+        long user = jdbc.queryForObject("INSERT INTO customer_user(wx_app_id,openid) VALUES('visit-fixture',?) RETURNING id",
+                Long.class, prefix);
+        return testTokens.issue(identities.load(Identity.Type.CUSTOMER, user));
     }
 
     private String customerLogin(String fixture) throws Exception {
@@ -1185,12 +1353,12 @@ class FoundationIntegrationTest {
         @Update("UPDATE store SET merchant_id=#{merchant} WHERE id=#{id}") int move(@Param("id") long id, @Param("merchant") long merchant);
         @Select("SELECT s.id FROM store s JOIN merchant m ON m.id=s.merchant_id") List<Long> joinStores();
         @Insert("INSERT INTO store(merchant_id,name,address,images,open_time,close_time,capacity) "
-                + "VALUES(#{merchantId},#{name},'test',JSON_ARRAY(),'08:00:00','22:00:00',10)")
+                + "VALUES(#{merchantId},#{name},'test',jsonb_build_array(),'08:00:00','22:00:00',10)")
         int insertNamed(@Param("merchantId") long merchantId, @Param("name") String name);
-        @Insert("INSERT INTO store(name,address,images,open_time,close_time,capacity) VALUES('implicit','test',JSON_ARRAY(),'08:00:00','22:00:00',10)")
+        @Insert("INSERT INTO store(name,address,images,open_time,close_time,capacity) VALUES('implicit','test',jsonb_build_array(),'08:00:00','22:00:00',10)")
         int insertWithImplicitMerchant();
         @Insert("INSERT INTO store(merchant_id,name,address,images,open_time,close_time,capacity) "
-                + "VALUES(#{first},'first','test',JSON_ARRAY(),'08:00:00','22:00:00',10),(#{second},'second','test',JSON_ARRAY(),'08:00:00','22:00:00',10)")
+                + "VALUES(#{first},'first','test',jsonb_build_array(),'08:00:00','22:00:00',10),(#{second},'second','test',jsonb_build_array(),'08:00:00','22:00:00',10)")
         int insertTwoMerchants(@Param("first") long first, @Param("second") long second);
         @Select("SELECT id FROM customer_user") List<Long> globalCustomers();
     }

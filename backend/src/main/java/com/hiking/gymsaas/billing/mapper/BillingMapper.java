@@ -18,7 +18,7 @@ import org.apache.ibatis.annotations.Update;
 @InterceptorIgnore(tenantLine = "true")
 public interface BillingMapper {
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime now();
 
     @Select("SELECT COUNT(*) FROM store WHERE id = #{storeId} AND merchant_id = #{merchantId}")
@@ -88,7 +88,7 @@ public interface BillingMapper {
 
     // ---------- 20.5 混合账单 ----------
 
-    @Select("<script>SELECT v.id, v.user_id, v.store_id, s.name AS store_name, v.entry_at, v.exit_at, vs.status, "
+    @Select("<script>SELECT v.id, v.merchant_id, v.user_id, v.store_id, s.name AS store_name, v.entry_at, v.exit_at, vs.status, "
             + "COALESCE(vs.overtime_amount_cent,0) + COALESCE(vs.adjustment_cent,0) AS total_due_cent, "
             + "vs.calculation_snapshot, "
             + "COALESCE((SELECT SUM(p.amount_cent) FROM payment_record p WHERE p.status='SUCCEEDED' "
@@ -108,7 +108,7 @@ public interface BillingMapper {
                                                @Param("from") LocalDateTime from,
                                                @Param("to") LocalDateTime to);
 
-    @Select("<script>SELECT cl.id, cl.user_id, cl.member_card_id, cl.kind, cl.count_delta, cl.created_at, "
+    @Select("<script>SELECT cl.id, cl.merchant_id, cl.user_id, cl.member_card_id, cl.kind, cl.count_delta, cl.created_at, "
             + "mc.card_type FROM card_ledger cl JOIN member_card mc ON mc.id = cl.member_card_id "
             + "WHERE cl.created_at &gt;= #{from} "
             + "<if test='merchantId != null'>AND cl.merchant_id = #{merchantId} </if>"
@@ -120,7 +120,7 @@ public interface BillingMapper {
                                           @Param("from") LocalDateTime from,
                                           @Param("to") LocalDateTime to);
 
-    @Select("<script>SELECT id, user_id, purchase_amount_cent, valid_from, card_type FROM member_card "
+    @Select("<script>SELECT id, merchant_id, user_id, purchase_amount_cent, valid_from, card_type FROM member_card "
             + "WHERE valid_from &gt;= #{from} AND valid_from &lt; #{to} "
             + "<if test='merchantId != null'>AND merchant_id = #{merchantId} </if>"
             + "ORDER BY valid_from DESC, id DESC</script>")
@@ -128,7 +128,7 @@ public interface BillingMapper {
                                                @Param("from") LocalDateTime from,
                                                @Param("to") LocalDateTime to);
 
-    @Select("<script>SELECT id, user_id, amount_cent, channel, member_card_id, completed_at FROM payment_record "
+    @Select("<script>SELECT id, merchant_id, user_id, amount_cent, channel, member_card_id, completed_at FROM payment_record "
             + "WHERE kind = 'REFUND' AND status = 'SUCCEEDED' "
             + "<if test='merchantId != null'>AND merchant_id = #{merchantId} </if>"
             + "AND member_card_id IS NOT NULL AND completed_at &gt;= #{from} AND completed_at &lt; #{to} "
@@ -137,7 +137,7 @@ public interface BillingMapper {
                                              @Param("from") LocalDateTime from,
                                              @Param("to") LocalDateTime to);
 
-    @Select("<script>SELECT p.id, p.user_id, p.order_id, p.amount_cent, p.channel, p.completed_at, o.benefit_type "
+    @Select("<script>SELECT p.id, p.merchant_id, o.store_id, p.user_id, p.order_id, p.amount_cent, p.channel, p.completed_at, o.benefit_type "
             + "FROM payment_record p JOIN booking_order o ON o.id = p.order_id "
             + "WHERE p.kind = 'RECEIPT' AND p.status = 'SUCCEEDED' "
             + "<if test='merchantId != null'>AND p.merchant_id = #{merchantId} </if>"
@@ -178,7 +178,7 @@ public interface BillingMapper {
     int markCancelPending(@Param("orderId") long orderId, @Param("merchantId") long merchantId,
                           @Param("now") LocalDateTime now, @Param("reason") String reason);
 
-    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = 0, cancel_stage = 'COMPLETED', "
+    @Update("UPDATE booking_order SET status = 'CANCELLED', capacity_held = FALSE, cancel_stage = 'COMPLETED', "
             + "cancel_requested_at = #{now}, cancelled_at = #{now}, cancel_reason = #{reason} "
             + "WHERE id = #{orderId} AND merchant_id = #{merchantId} "
             + "AND status IN ('PENDING_PAYMENT','RESERVED')")
@@ -237,14 +237,14 @@ public interface BillingMapper {
             @Param("visitId") long visitId, @Param("merchantId") long merchantId);
 
     @Update("UPDATE visit_settlement SET version = #{version}, status = #{status}, overtime_amount_cent = #{overtime}, "
-            + "adjustment_cent = #{adjustment}, calculation_snapshot = CAST(#{snapshot} AS JSON) WHERE id = #{id}")
+            + "adjustment_cent = #{adjustment}, calculation_snapshot = CAST(#{snapshot} AS JSONB) WHERE id = #{id}")
     int updateSettlement(@Param("id") long id, @Param("version") long version, @Param("status") String status,
                          @Param("overtime") long overtime, @Param("adjustment") long adjustment,
                          @Param("snapshot") String snapshot);
 
     @Insert("INSERT INTO settlement_revision(merchant_id, store_id, user_id, settlement_id, version, "
             + "total_due_cent, calculation_snapshot, reason, admin_id) VALUES(#{merchantId}, #{storeId}, "
-            + "#{userId}, #{settlementId}, #{version}, #{totalDue}, CAST(#{snapshot} AS JSON), #{reason}, #{adminId})")
+            + "#{userId}, #{settlementId}, #{version}, #{totalDue}, CAST(#{snapshot} AS JSONB), #{reason}, #{adminId})")
     int insertRevision(@Param("merchantId") long merchantId, @Param("storeId") long storeId,
                        @Param("userId") long userId, @Param("settlementId") long settlementId,
                        @Param("version") long version, @Param("totalDue") long totalDue,

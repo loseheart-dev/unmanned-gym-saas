@@ -84,7 +84,7 @@ public interface PaymentMapper extends BaseMapper<PaymentRecord> {
 
     @Insert("""
         INSERT INTO wallet_ledger(user_id,kind,delta_cent,balance_after_cent,payment_record_id,order_id,business_key)
-        SELECT p.user_id,IF(p.kind='RECEIPT','BOOKING_DEBIT','BOOKING_REFUND'),#{delta},a.balance_cent,p.id,p.order_id,p.business_key
+        SELECT p.user_id,CASE WHEN p.kind='RECEIPT' THEN 'BOOKING_DEBIT' ELSE 'BOOKING_REFUND' END,#{delta},a.balance_cent,p.id,p.order_id,p.business_key
         FROM payment_record p JOIN wallet_account a ON a.user_id=p.user_id WHERE p.id=#{id} AND p.channel='WALLET'
         """)
     int postLedger(long id,long delta);

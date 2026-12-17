@@ -21,3 +21,7 @@ test('同一商家、有效时段、状态及余次共同决定能否用卡',()=
   }
   assert.equal(cardState(card,Date.parse(card.validTo)),'EXPIRED')
 })
+
+test('月卡不按剩余次数判断用尽',()=>{
+  assert.equal(cardState({status:'ACTIVE',cardType:'MONTH_CARD',remainingCount:0,validTo:'2030-01-01'},Date.parse('2026-01-01')),'ACTIVE')
+})

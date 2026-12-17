@@ -33,4 +33,6 @@ public interface OrderService {
     PageResult<OrderViews.Order> adminList(PageQuery query, String storeId, String status);
 
     OrderViews.Order adminGet(String orderId);
+
+    IdempotencyService.Outcome<OrderViews.Batch> batch(OrderRequests.Batch input, String key);
 }

@@ -47,19 +47,19 @@ public interface GapMapper {
     int updateSlot(@Param("slotId") long slotId, @Param("capacity") int capacity,
                    @Param("status") String status, @Param("closedByRule") int closedByRule);
 
-    @Update("UPDATE store SET capacity_schedule = CAST(#{json} AS JSON) "
+    @Update("UPDATE store SET capacity_schedule = CAST(#{json} AS JSONB) "
             + "WHERE id = #{storeId} AND merchant_id = #{merchantId}")
     int updateSchedule(@Param("storeId") long storeId, @Param("merchantId") long merchantId,
                        @Param("json") String json);
 
     @Insert("INSERT INTO business_event(merchant_id, event_type, target_type, target_id, admin_id, actor_type, "
             + "reason, detail, occurred_at) VALUES(#{merchantId}, 'CAPACITY_TEMPLATE_APPLIED', 'STORE', #{storeId}, "
-            + "#{adminId}, 'ADMIN', #{reason}, CAST(#{detail} AS JSON), #{now})")
+            + "#{adminId}, 'ADMIN', #{reason}, CAST(#{detail} AS JSONB), #{now})")
     int auditCapacity(@Param("merchantId") long merchantId, @Param("storeId") long storeId,
                       @Param("adminId") long adminId, @Param("reason") String reason,
                       @Param("detail") String detail, @Param("now") LocalDateTime now);
 
-    @Select("SELECT id, name FROM store WHERE merchant_id = #{merchantId} ORDER BY id LIMIT #{offset}, #{size}")
+    @Select("SELECT id, name FROM store WHERE merchant_id = #{merchantId} ORDER BY id LIMIT #{size} OFFSET #{offset}")
     List<Map<String, Object>> stores(@Param("merchantId") long merchantId, @Param("offset") long offset,
                                      @Param("size") long size);
 
@@ -69,12 +69,12 @@ public interface GapMapper {
     // Bring forward the last transition before the range, not today's device status.
     @Select("""
             SELECT occurred_at, health, provider FROM (
-            (SELECT id, occurred_at, detail->>'$.messageHealth' AS health, detail->>'$.provider' AS provider
+            (SELECT id, occurred_at, detail->>'messageHealth' AS health, detail->>'provider' AS provider
              FROM business_event WHERE merchant_id=#{merchantId} AND target_type='STORE'
              AND target_id=#{storeId} AND event_type='STORE_OBSERVATION_HEALTH_CHANGED'
              AND occurred_at < #{from} ORDER BY occurred_at DESC, id DESC LIMIT 1)
             UNION ALL
-            (SELECT id, occurred_at, detail->>'$.messageHealth' AS health, detail->>'$.provider' AS provider
+            (SELECT id, occurred_at, detail->>'messageHealth' AS health, detail->>'provider' AS provider
              FROM business_event WHERE merchant_id=#{merchantId} AND target_type='STORE'
              AND target_id=#{storeId} AND event_type='STORE_OBSERVATION_HEALTH_CHANGED'
              AND occurred_at >= #{from} AND occurred_at < #{to})
@@ -97,13 +97,13 @@ public interface GapMapper {
     int disableMerchant(long merchantId);
 
     @Insert("INSERT INTO review_task(merchant_id, store_id, user_id, category, business_key, status, evidence) "
-            + "VALUES(#{merchantId}, NULL, NULL, 'MERCHANT_DISABLE', #{businessKey}, 'OPEN', CAST(#{evidence} AS JSON))")
+            + "VALUES(#{merchantId}, NULL, NULL, 'MERCHANT_DISABLE', #{businessKey}, 'OPEN', CAST(#{evidence} AS JSONB))")
     int insertCleanupTask(@Param("merchantId") long merchantId, @Param("businessKey") String businessKey,
                           @Param("evidence") String evidence);
 
     @Select("SELECT COUNT(*) FROM review_task WHERE merchant_id = #{merchantId} AND business_key = #{businessKey}")
     long cleanupTaskCount(@Param("merchantId") long merchantId, @Param("businessKey") String businessKey);
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     LocalDateTime now();
 }

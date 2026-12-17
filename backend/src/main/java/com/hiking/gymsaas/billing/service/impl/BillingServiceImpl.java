@@ -9,7 +9,6 @@ import com.hiking.gymsaas.billing.model.vo.BillingViews;
 import com.hiking.gymsaas.billing.service.BillingRules;
 import com.hiking.gymsaas.billing.service.BillingService;
 import com.hiking.gymsaas.booking.model.entity.BookingOrder;
-import com.hiking.gymsaas.card.model.entity.MemberCard;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
 import com.hiking.gymsaas.common.idempotency.IdempotencyService;
@@ -21,7 +20,6 @@ import com.hiking.gymsaas.operation.service.AuditService;
 import com.hiking.gymsaas.payment.model.entity.PaymentRecord;
 import com.hiking.gymsaas.review.model.entity.ReviewTaskEntity;
 import com.hiking.gymsaas.visit.model.entity.VisitSettlement;
-import com.hiking.gymsaas.wallet.service.WalletService;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
@@ -39,17 +37,27 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("!bootstrap")
 public class BillingServiceImpl implements BillingService {
     private final BillingMapper mapper;
+    private final com.hiking.gymsaas.booking.service.impl.VisitWindowService windows;
+    private final com.hiking.gymsaas.booking.mapper.BookingOrderMapper orders;
+    private final com.hiking.gymsaas.booking.mapper.BookingMapper booking;
+    private final com.hiking.gymsaas.booking.service.impl.PaidCancellation cancellation;
     private final IdempotencyService idempotency;
     private final AuditService audit;
-    private final WalletService wallets;
     private final ObjectMapper json;
 
-    public BillingServiceImpl(BillingMapper mapper, IdempotencyService idempotency, AuditService audit,
-                              WalletService wallets, ObjectMapper json) {
+    public BillingServiceImpl(com.hiking.gymsaas.booking.service.impl.VisitWindowService windows,
+                              com.hiking.gymsaas.booking.mapper.BookingOrderMapper orders,
+                              com.hiking.gymsaas.booking.mapper.BookingMapper booking,
+                              com.hiking.gymsaas.booking.service.impl.PaidCancellation cancellation,
+                              BillingMapper mapper, IdempotencyService idempotency, AuditService audit,
+                              ObjectMapper json) {
+        this.windows=windows;
+        this.orders=orders;
+        this.booking=booking;
+        this.cancellation=cancellation;
         this.mapper = mapper;
         this.idempotency = idempotency;
         this.audit = audit;
-        this.wallets = wallets;
         this.json = json;
     }
 
@@ -77,7 +85,7 @@ public class BillingServiceImpl implements BillingService {
                 long refund = longOf(row.get("refund_cent"));
                 String status = settlementStatus(row.get("status"));
                 items.add(new BillingViews.BillingItem("VISIT", string(row.get("id")),
-                        at(row.get("exit_at")), String.valueOf(merchant), string(row.get("store_id")),
+                        at(row.get("exit_at")), string(row.get("merchant_id")), string(row.get("store_id")),
                         string(row.get("store_name")), at(row.get("entry_at")), at(row.get("exit_at")),
                         status, List.of(), List.of(), receipt - refund, 0));
             }
@@ -85,19 +93,19 @@ public class BillingServiceImpl implements BillingService {
             for (Map<String, Object> row : mapper.cardUseRows(merchant, null, from, to)) {
                 if (!Objects.equals(longOf(row.get("user_id")), userId)) continue;
                 items.add(new BillingViews.BillingItem("CARD_USE", string(row.get("id")),
-                        at(row.get("created_at")), String.valueOf(merchant), null, null, null, null,
+                        at(row.get("created_at")), string(row.get("merchant_id")), null, null, null, null,
                         "POSTED", List.of(), List.of(), 0, longOf(row.get("count_delta"))));
             }
             for (Map<String, Object> row : mapper.cardPurchaseRows(merchant, from, to)) {
                 if (!Objects.equals(longOf(row.get("user_id")), userId)) continue;
                 items.add(new BillingViews.BillingItem("CARD_PURCHASE", string(row.get("id")),
-                        at(row.get("valid_from")), String.valueOf(merchant), null, null, null, null,
+                        at(row.get("valid_from")), string(row.get("merchant_id")), null, null, null, null,
                         "POSTED", List.of(), List.of("MOCK"), longOf(row.get("purchase_amount_cent")), 0));
             }
             for (Map<String, Object> row : mapper.cardRefundRows(merchant, from, to)) {
                 if (!Objects.equals(longOf(row.get("user_id")), userId)) continue;
                 items.add(new BillingViews.BillingItem("CARD_REFUND", string(row.get("id")),
-                        at(row.get("completed_at")), String.valueOf(merchant), null, null, null, null,
+                        at(row.get("completed_at")), string(row.get("merchant_id")), null, null, null, null,
                         "POSTED", List.of(), channels(row.get("channel")), -longOf(row.get("amount_cent")), 0));
             }
             for (Map<String, Object> row : mapper.bookingMovementRows(merchant, from, to)) {
@@ -105,7 +113,7 @@ public class BillingServiceImpl implements BillingService {
                 if (!Objects.equals(longOf(row.get("user_id")), userId)) continue;
                 long refunded = mapper.refundedForOrder(orderId);
                 items.add(new BillingViews.BillingItem("BOOKING_MOVEMENT", string(row.get("id")),
-                        at(row.get("completed_at")), String.valueOf(merchant), null, null, null, null,
+                        at(row.get("completed_at")), string(row.get("merchant_id")), string(row.get("store_id")), null, null, null,
                         "POSTED", benefits(row.get("benefit_type")), channels(row.get("channel")),
                         longOf(row.get("amount_cent")) - refunded, 0));
             }
@@ -212,6 +220,9 @@ public class BillingServiceImpl implements BillingService {
         return idempotency.execute("adminManualCancellation", "POST",
                 "/api/v1/admin/orders/" + id + "/manual-cancellation", key, input,
                 BillingViews.ManualCancellation.class, () -> {
+                    var probe=orders.selectById(id);
+                    if (probe==null || probe.getMerchantId()!=merchantId) throw new BusinessException(ErrorCode.NOT_FOUND);
+                    booking.lockCustomerUser(probe.getUserId());
                     BookingOrder order = mapper.lockOrder(id, merchantId);
                     if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     if (!BillingRules.cancellable(order.getStatus())) {
@@ -226,51 +237,18 @@ public class BillingServiceImpl implements BillingService {
                     LocalDateTime now = mapper.now();
                     long refundTarget = refundTarget(order);
                     int countReturn = countReturnTarget(order);
-                    if (mapper.pendingOperations(id) > 0) {
-                        if ("RESERVED".equals(order.getStatus())) {
-                            mapper.markCancelPending(id, merchantId, now, input.reason());
-                        }
-                        audit.append(merchantId, "ADMIN_MANUAL_CANCEL_ACCEPTED", "ORDER", id, input.reason(),
-                                Map.of("summary", "人工取消待撤权确认", "refundTargetCent", refundTarget,
-                                        "countReturnTarget", countReturn));
-                        BookingOrder current = mapper.lockOrder(id, merchantId);
-                        return new IdempotencyService.Outcome<>(202, cancellationView(current, refundTarget, countReturn));
-                    }
-                    if (mapper.completeCancel(id, merchantId, now, input.reason()) != 1) {
-                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
-                    }
-                    if (refundTarget > 0) {
-                        PaymentRecord receipt = mapper.orderReceipt(id);
-                        if (receipt != null) {
-                            String businessKey = "ADMIN_MANUAL_CANCEL_REFUND:" + id;
-                            mapper.insertOrderRefund(merchantId, order.getUserId(),
-                                    "MR" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 22),
-                                    id, receipt.getId(), businessKey, receipt.getChannel(), refundTarget, now);
-                            if ("WALLET".equals(receipt.getChannel())) {
-                                Long refundId = mapper.refundByBusinessKey(merchantId, businessKey);
-                                if (refundId != null) {
-                                    wallets.creditForRefund(order.getUserId(), id, refundTarget, refundId,
-                                            "WALLET_REFUND:" + id);
-                                }
-                            }
-                        }
-                    }
-                    if (countReturn == 1 && order.getMemberCardId() != null) {
-                        MemberCard card = mapper.lockCard(order.getMemberCardId(), merchantId);
-                        if (card != null && !"REFUNDED".equals(card.getStatus())) {
-                            mapper.returnCardCount(card.getId(), merchantId);
-                            Long debitId = mapper.cardDebitId(card.getId(), id);
-                            if (debitId != null) {
-                                mapper.insertCardReturn(merchantId, card.getUserId(), card.getId(), id, debitId,
-                                        "ADMIN_MANUAL_CANCEL_RETURN:" + id, "人工取消返还次数");
-                            }
-                        }
-                    }
-                    if (Boolean.TRUE.equals(order.getCapacityHeld())) {
-                        mapper.releaseCapacity(order.getSlotId(), merchantId, order.getStoreId());
+                    if ("RESERVED".equals(order.getStatus())) {
+                        if (orders.markManual(merchantId,id)!=1) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                        cancellation.start(order,input.reason());
+                        windows.refresh(order);
+                    } else {
+                        if (mapper.completeCancel(id,merchantId,now,input.reason())!=1)
+                            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                        if (Boolean.TRUE.equals(order.getCapacityHeld()))
+                            mapper.releaseCapacity(order.getSlotId(),merchantId,order.getStoreId());
                     }
                     audit.append(merchantId, "ADMIN_MANUAL_CANCEL_ACCEPTED", "ORDER", id, input.reason(),
-                            Map.of("summary", "人工取消完成", "refundTargetCent", refundTarget,
+                            Map.of("summary", "商家取消预约", "refundTargetCent", refundTarget,
                                     "countReturnTarget", countReturn));
                     BookingOrder current = mapper.lockOrder(id, merchantId);
                     return new IdempotencyService.Outcome<>(202, cancellationView(current, refundTarget, countReturn));

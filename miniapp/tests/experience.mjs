@@ -49,3 +49,17 @@ test('门店介绍保留旧文案并分离设施、器械和指引',()=>{
  assert.deepEqual(venueInfo('二楼\n设施：饮水区、淋浴间\n器械：深蹲架\n入场指引：从东门进入'),{
   intro:'二楼',facilities:['饮水区','淋浴间'],equipment:['深蹲架'],guide:'从东门进入'})
 })
+
+test('连约保持顺序，跳段重选，不能越过满员时段，价格逐段累加',async()=>{
+ const {selectRange,bundle}=await import('../src/experience.mjs')
+ const items=[0,1,2,3].map(i=>({...slot,id:String(i),startAt:new Date(t+3600000*i).toISOString(),
+   endAt:new Date(t+3600000*(i+1)).toISOString(),priceCent:1500+i*100,remaining:i===2?0:2}))
+ const choose=(ids,i)=>selectRange(items,ids,items[i],t-1)
+ const ids=choose(choose([],1),0)
+ assert.deepEqual(ids,['0','1'])
+ assert.equal(bundle(items,ids).priceCent,3100)
+ assert.equal(bundle(items,ids).endAt,items[1].endAt)
+ assert.deepEqual(choose(ids,2),ids)
+ assert.deepEqual(choose(ids,3),['3'])
+ assert.deepEqual(choose(ids,0),['1'])
+})

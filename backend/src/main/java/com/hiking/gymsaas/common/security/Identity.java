@@ -4,10 +4,14 @@ import java.util.List;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 public record Identity(Type type, long id, Long merchantId, long tokenVersion,
-                       String role, List<String> permissions) {
+                       String role, List<String> permissions, List<Long> storeIds) {
+    public Identity(Type type,long id,Long merchantId,long tokenVersion,String role,List<String> permissions) {
+        this(type,id,merchantId,tokenVersion,role,permissions,null);
+    }
     public enum Type { CUSTOMER, ADMIN }
 
     public Identity {
+        if (storeIds!=null) storeIds=List.copyOf(storeIds);
         permissions = List.copyOf(permissions);
     }
 

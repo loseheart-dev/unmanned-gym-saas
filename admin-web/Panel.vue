@@ -9,6 +9,7 @@ import {columnsFor} from './columns.js'
 import {label,show} from './labels'
 import Heatmap from './Heatmap.vue'
 import Field from './Field.vue'
+import Handoff from './Handoff.vue'
 import Actions from './Actions.vue'
 import Permissions from './Permissions.vue'
 import {changes} from './permissions.js'
@@ -16,7 +17,7 @@ import {drawerTitle,applicable,caption} from './detail.js'
 import Details from './Details.vue'
 const metrics={todayNetReceiptCent:Wallet,confirmedInStoreCount:Activity,storeCount:Store,openReviewCount:ListChecks}
 const reviewing=ref(false),backButton=ref()
-const {allowed,stores,refreshStores,user}=inject('ctx')
+const {allowed,stores,refreshStores,user,studioEnabled}=inject('ctx')
 const props=defineProps({op:Object,ids:{type:Object,default:()=>({})}})
 const op=props.op,p=op.p
 const chinaDate=(days=0)=>new Date(Date.now()+28800000-days*86400000).toISOString().slice(0,10)
@@ -33,6 +34,7 @@ const columns=computed(()=>columnsFor(p,rows.value))
 const taskNote=row=>row.evidenceSummary?.match(/(?:^|; )note=(.*?)(?=; [a-zA-Z]+=|$)/)?.[1]||show('summary',row.summary)
 const occupancy=ref(), heatError=ref(''), taskError=ref('')
 const cellValue=(k,row)=>{
+ if(row.cardType==='MONTH_CARD'&&['remainingCount','totalCount'].includes(k))return '—'
  if(p==='staff'&&k==='permissions')return row.role==='ADMIN'?'全部权限':(row.permissions?.length||0)+' 项'
  if(p==='staff'&&k==='status'&&row.status==='ACTIVE')return '已启用'
  if(k==='storeId')return storeName(row[k])
@@ -49,7 +51,8 @@ let key,tag,previous
 const context=ref({})
 const base=p.split('/')[0]
 const detail=routes.find(o=>o.m==='get'&&o.p.startsWith(p+'/{')&&o.p.endsWith('}')&&allowed(o))
-const candidates=routes.filter(o=>allowed(o)&&!(o.p===p&&o.m===op.m)&&(
+const integration=route('integrations/ezviz/{accountRef}/status')
+const candidates=routes.filter(o=>!o.p.endsWith('/handoff')&&o.m!=='delete'&&allowed(o)&&!(o.p===p&&o.m===op.m)&&(
  (o.p===p&&o.m!=='get')||o.p.startsWith(p+'/video/')||
  (o.p.startsWith(p+'/')&&!o.p.slice(p.length+1).includes('/')&&!o.p.endsWith('}')&&
  !['merchant/credit','merchant/credit-events'].includes(o.p))))
@@ -123,6 +126,9 @@ function inspect(row){
 }
 function start(o,row=record.value,ids=props.ids){
  if(o.m==='get'){open(o,ids);return}
+ if(o.p==='devices'&&o.m==='post'&&!studioEnabled.value){
+  o={...o,fields:o.fields.map(f=>f.name==='provider'?{...f,e:['EZVIZ']}:f)}
+ }
  context.value=ids;tag=row?.etag||result.value?.etag
  reviewing.value=false;action.value=o;problem.value='';key=uid();previous=null
  const init={}
@@ -139,6 +145,7 @@ function start(o,row=record.value,ids=props.ids){
  if(n==='previewHash')init[n]=preview.value?.previewHash
  if(o.p.endsWith('/rules')&&preview.value?.[n]!=null)init[n]=preview.value[n]
  }
+ if(o.p==='devices'&&!studioEnabled.value)init.provider='EZVIZ'
  if(o.p==='staff')init.role='OPERATOR'
  draftGrants.value=init.permissions||[]
  values.value=init;dialog.value=true
@@ -198,7 +205,7 @@ async function submit(){
  else if(o.p.endsWith('/rules'))preview.value=null
  if(o.p==='me/password'||self.value){location.reload();return}
  ElMessage.success(res.accepted?'已受理，请查询最终状态':'提交成功')
- if(res.data&&Object.keys(res.data).length)receipt.value=res.data
+ if(res.data&&Object.keys(res.data).length)receipt.value=base==='devices'&&record.value?.provider?{provider:record.value.provider,...res.data}:res.data
  if(base==='stores')refreshStores()
  if(o.m==='delete'){result.value=null;return}
  await load()
@@ -208,6 +215,7 @@ async function submit(){
 </script>
 <template>
 <section class="screen" v-loading="loading">
+<p class="muted" v-if="['reports/trends','payments','settlements','settlement-revisions'].includes(p)">模拟交易金额，含免扣款和模拟余额，不计入真实收款。</p>
 <form v-if="!isDetails" class="bar filters" :class="{compact:p==='dashboard'}" @submit.prevent="load(true)">
 <Field v-for="f in filters" :key="f.name" :f="f" :resource="p" :stores="stores" v-model="query[f.name]"/>
 <el-button native-type="submit" :disabled="loading"><component :is="filters.length?Search:RefreshCw" :size="15"/>{{filters.length?'查询':'刷新'}}</el-button>
@@ -230,7 +238,7 @@ async function submit(){
 <p v-if="heatError" role="alert">在场统计加载失败 · {{heatError}}</p>
 <Heatmap v-else-if="occupancy" :report="occupancy"/>
 <a v-if="occupancy?.total>occupancy?.items.length" href="#reports/occupancy">查看所有门店</a>
-<section v-if="allowed(route('reports/trends'))" class="income"><h2>近 7 天净收入</h2>
+<section v-if="allowed(route('reports/trends'))" class="income"><h2>近 7 天模拟净额</h2>
 <p v-if="trendError" role="alert">{{trendError}}</p><div class="chart" :class="{zero:!trend.some(x=>x.netReceiptCent)}" v-else-if="trend.length"><div v-for="x in trend" :key="x.date"><small>{{show('netReceiptCent',x.netReceiptCent)}}</small><i :style="{height:Math.abs(x.netReceiptCent||0)/max*145+2+'px',background:x.netReceiptCent<0?'#d56858':''}"/>{{x.date.slice(5)}}</div></div>
 <el-empty v-else description="暂无趋势数据"/></section>
 
@@ -248,7 +256,7 @@ async function submit(){
 <span v-if="r.slotPriceCent!=null">{{show('slotPriceCent',r.slotPriceCent)}} <small> / 时段</small></span></span>
 </template>
 <template v-else>
-<span class="address">{{storeName(r.storeId)}} · {{show('deviceType',r.deviceType)}}</span>
+<span class="address">{{storeName(r.storeId)}} · {{show('deviceType',r.deviceType)}} · {{show('provider',r.provider)}}</span>
 <span class="card-foot"><span class="state" :class="{online:r.onlineStatus==='ONLINE'}">{{show('onlineStatus',r.onlineStatus)}}</span><small>上报于 {{show('observedAt',r.observedAt)}}</small></span>
 </template>
 </button></div>
@@ -260,8 +268,10 @@ async function submit(){
 </template>
 <Details v-else :record="record" :resource="p">
  <div v-if="isDetails" class="bar detail-actions">
+  <el-button v-if="p==='devices/{deviceId}'&&record.provider==='EZVIZ'&&record.providerAccountRef&&allowed(integration)" @click="open(integration,{accountRef:record.providerAccountRef})">接入状态</el-button>
   <Actions compact :links="links" @start="start"/>
   <template v-if="p==='review-tasks/{taskId}'">
+   <Handoff :task="record" @changed="load()"/>
    <el-button v-if="record.orderId&&allowed(route('orders/{orderId}'))" @click="open(route('orders/{orderId}'),{orderId:record.orderId})">关联订单</el-button>
    <el-button v-if="record.visitId&&allowed(route('visits/{visitId}'))" @click="open(route('visits/{visitId}'),{visitId:record.visitId})">到店记录</el-button>
   </template>
@@ -286,6 +296,10 @@ async function submit(){
  :title="action&&caption(action)" :width="accessEdit?'min(600px,94vw)':'min(496px,94vw)'"  :close-on-click-modal="false" :show-close="!saving"
  :close-on-press-escape="!saving" @closed="values={}">
  <form class="edit" @submit.prevent="submit">
+  <p class="access-warning" v-if="p==='staff/{staffId}'&&action.m==='patch'">独立授权会清除原岗位，未结任务将退回队列。{{values.role==='ADMIN'?'管理员将获得全部门店权限。':'保留现有门店范围。'}}</p>
+  <p class="access-warning" v-if="p==='staff/{staffId}'&&values.status==='DISABLED'">停用后未结任务将退回队列。</p>
+  <p class="access-warning" v-if="action.p.endsWith('/manual-cancellation')">{{record.status==='RESERVED'?'商家主动取消已确认预约，取消完成后商家信用扣 2 分。':'未付款预约取消后释放名额，不扣信用分。'}}</p>
+  <p class="access-warning" v-if="action.p==='orders/{orderId}/cancellation'">仅用于已核实的故障。取消后将关闭关联复核任务，不扣商家信用分。</p>
   <div v-show="!reviewing" class="form-fields">
    <template v-for="f in action.fields" :key="f.name">
     <div v-if="f.name==='role'" class="field">

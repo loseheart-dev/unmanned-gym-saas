@@ -143,8 +143,33 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public AuthViews.CustomerProfile customerMe() {
-        return profile(mapper.customerProfile(CurrentIdentity.customer().id()));
+    public AuthViews.MyProfile customerMe() {
+        var user = mapper.customerProfile(CurrentIdentity.customer().id());
+        var current = profile(user);
+        boolean needsProfile = user.getWxAppId() != null && !"dev:fixture".equals(user.getWxAppId())
+                && !Boolean.TRUE.equals(user.getProfileSkipped()) && user.getAvatarData() == null
+                && (user.getNickname() == null || user.getNickname().isBlank());
+        return new AuthViews.MyProfile(current.id(), current.nickname(), current.phoneMasked(),
+                current.phoneVerified(), user.getAvatarData(), needsProfile);
+    }
+
+    @Override
+    public AuthViews.MyProfile updateProfile(String key, AuthRequests.ProfileUpdate request) {
+        long id = CurrentIdentity.customer().id();
+        boolean skip = Boolean.TRUE.equals(request.skipProfile());
+        String name = request.nickname() == null ? null : request.nickname().strip();
+        if (skip == (name != null || request.avatarData() != null)
+                || name != null && (name.isBlank() || name.codePoints().anyMatch(Character::isISOControl))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String avatar = request.avatarData() == null ? null : AvatarImage.normalize(request.avatarData());
+        // Only replay the write acknowledgement. Photos must never enter api_request snapshots.
+        idempotency.execute("updateAppProfile", "POST", "/api/v1/app/me", key, request,
+                AuthViews.Accepted.class, () -> {
+                    mapper.updateProfile(id, name, avatar, skip);
+                    return new Outcome<>(200, new AuthViews.Accepted(true));
+                });
+        return customerMe();
     }
 
     @Override

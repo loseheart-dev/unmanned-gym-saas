@@ -31,7 +31,19 @@ function daily(date,storeId){
 }
 export function sample(op,v){
  if(op.m!=='get')throw Error('当前账号没有操作权限')
- const p=op.p
+ const p=op.p.split('?')[0]
+ const now=new Date().toISOString()
+ const service={id:801,category:'FAULT',status:'PROCESSING',storeName:store.name,storeId:store.id,userId:301,orderNo:'M-301',orderId:201,orderStatus:'RESERVED',description:'扫码后门禁没有响应。',createdAt:now,updatedAt:now,assignee:'值班人员',history:[{createdAt:now,action:'门店回复',content:'值班人员正在检查入口设备。'}]}
+ if(p==='support')return [service]
+ if(p==='support/801')return service
+ if(p==='support/stores')return rows.stores
+ if(p==='messages')return [{id:101,storeName:store.name,title:'储物区维护完成',content:'更衣室储物柜已恢复使用。',createdAt:now,userId:301,author:'店长',seen:true}]
+ if(p==='team')return {stores:rows.stores,staff:rows.staff,roles:[{id:1,name:'值班人员',permissions:['REVIEW_READ','REVIEW_HANDLE','ORDER_READ','STORE_READ']},{id:2,name:'财务',permissions:['FINANCE_READ','REPORT_READ']}]}
+ if(p==='merchant/credit')return {score:98,grade:'GOOD'}
+ if(p==='merchant/credit-events')return {items:[{id:1,orderNo:'M-302',reason:'商家原因取消已确认预约',scoreDelta:-2,occurredAt:now}],total:1}
+ if(p==='reconciliation')return {stores:rows.stores,items:rows.payments.map(x=>({...x,completedAt:now,kind:'RECEIPT',storeName:store.name,referenceNo:'M-301',category:'预约'}))}
+ if(p==='reports/insights')return {stores:rows.stores,comparison:rows.stores.map((r,i)=>({...r,reserved:325+i*40,capacity:630,people:129+i*20,visits:316+i*51,netCent:461000+i*81000})),cohort:{active:256,previous:245,retained:179,repeatVisits:148},repeat:{buyers:237,repeatBuyers:124},hours:[...rows.stores].flatMap((r,i)=>Array.from({length:24},(_,h)=>({storeId:r.id,hourOfDay:h,visits:h<6||h>22?0:Math.round(32/(1+Math.abs(h-18-i)))+6}))).sort((a,b)=>b.visits-a.visits),showCards:true,cards:[{id:1,name:'十次训练卡',sales:12,refunds:1,netCent:132000}]}
+
  const selected=rows.stores.filter(s=>!v.storeId||s.id===v.storeId)
  if(p==='reports/occupancy'){
    const now=Date.now()

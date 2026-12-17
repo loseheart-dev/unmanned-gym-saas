@@ -14,7 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 未支付订单超时回收（Q033/Q035）。
  *
  * <p>与支付确认共用订单行锁：确认用条件 UPDATE（pay_deadline &gt; now），
- * 过期用条件 UPDATE（status=PENDING_PAYMENT 且 capacity_held=1），两者互斥、至多一条转换成功。
+ * 过期用条件 UPDATE（status=PENDING_PAYMENT 且 capacity_held=TRUE），两者互斥、至多一条转换成功。
  * 取消后释放时段占位（reserved_count-1），避免名额长期占用；已支付订单不受影响。
  */
 @Service

@@ -12,7 +12,7 @@ import org.apache.ibatis.annotations.Select;
 @InterceptorIgnore(tenantLine = "true")
 public interface CreditEventMapper extends BaseMapper<CreditEvent> {
 
-    @Select("SELECT * FROM credit_event WHERE id = #{id} AND merchant_id = #{merchantId} FOR UPDATE")
+    @Select("SELECT * FROM credit_event WHERE id = #{id} AND merchant_id = #{merchantId}")
     CreditEvent lockEvent(@Param("id") long id, @Param("merchantId") long merchantId);
 
     @Select("SELECT COUNT(*) FROM credit_event WHERE reversal_of_id = #{originalId}")

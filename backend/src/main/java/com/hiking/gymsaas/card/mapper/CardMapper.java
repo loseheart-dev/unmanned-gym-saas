@@ -15,10 +15,10 @@ import org.apache.ibatis.annotations.Select;
 @InterceptorIgnore(tenantLine = "true")
 public interface CardMapper extends BaseMapper<MemberCard> {
 
-    @Insert("INSERT IGNORE INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId})")
+    @Insert("INSERT INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId}) ON CONFLICT DO NOTHING")
     int ensureMerchantCustomer(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
-    @Select("SELECT UTC_TIMESTAMP(3)")
+    @Select("SELECT LOCALTIMESTAMP(3)")
     java.time.LocalDateTime lockedNow();
 
     @Select("SELECT status FROM merchant WHERE id = #{merchantId}")

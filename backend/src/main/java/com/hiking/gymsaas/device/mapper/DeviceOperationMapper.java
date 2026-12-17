@@ -14,13 +14,13 @@ import org.apache.ibatis.annotations.Update;
 public interface DeviceOperationMapper extends BaseMapper<DeviceOperation> {
 
     @Update("UPDATE device_operation SET status = 'SUCCEEDED', executed_at = #{executed}, "
-            + "received_at = #{received}, result_summary = CAST(#{resultSummary} AS JSON) "
+            + "received_at = #{received}, result_summary = CAST(#{resultSummary} AS JSONB) "
             + "WHERE id = #{id} AND status IN ('PENDING','RUNNING')")
     int markSucceeded(@Param("id") long id, @Param("executed") LocalDateTime executed, @Param("received") LocalDateTime received,
                       @Param("resultSummary") String resultSummary);
 
     @Update("UPDATE device_operation SET status = 'FAILED', received_at = #{now}, error_code = #{errorCode}, "
-            + "error_message = #{errorMessage}, result_summary = CAST(#{resultSummary} AS JSON) "
+            + "error_message = #{errorMessage}, result_summary = CAST(#{resultSummary} AS JSONB) "
             + "WHERE id = #{id} AND status IN ('PENDING','RUNNING')")
     int markFailed(@Param("id") long id, @Param("now") LocalDateTime now, @Param("errorCode") String errorCode,
                    @Param("errorMessage") String errorMessage, @Param("resultSummary") String resultSummary);
@@ -32,7 +32,7 @@ public interface DeviceOperationMapper extends BaseMapper<DeviceOperation> {
     @org.apache.ibatis.annotations.Insert("""
         INSERT INTO business_event(merchant_id,user_id,event_type,target_type,target_id,device_event_id,actor_type,detail,occurred_at)
         SELECT merchant_id,user_id,'OPEN_CONFIRMED','VISIT',visit_id,#{eventId},'DEVICE',
-               JSON_OBJECT('operationId',id,'generation',generation),executed_at FROM device_operation WHERE id=#{id}
+               jsonb_build_object('operationId',id,'generation',generation),executed_at FROM device_operation WHERE id=#{id}
         """)
     int auditEntry(long id, Long eventId);
 

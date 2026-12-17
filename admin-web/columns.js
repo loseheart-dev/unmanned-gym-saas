@@ -1,7 +1,7 @@
 import {hasLabel} from './labels.js'
 
 // Keep the same columns even when a filter returns zero rows.
-const order=['orderNo','storeName','startAt','endAt','status','baseAmountCent','benefitType']
+const order=['orderNo','storeName','startAt','endAt','status','baseAmountCent','benefitType','paymentChannel']
 const revisions=['visitNo','version','previousCashDueCent','cashDueCent','deltaCent','reason','createdAt']
 const credit=['occurredAt','orderId','scoreDelta','reason']
 const lists={
@@ -23,11 +23,11 @@ const lists={
  'merchant/credit-events':credit,'customers/{userId}/credit-events':credit,
  stores:['name','address','capacity','slotPriceCent','status'],
  'stores/{storeId}/slots':['startAt','endAt','priceCent','capacity','remaining','status'],
- devices:['name','storeId','deviceType','onlineStatus','observedAt'],
- 'device-events':['eventType','deviceId','occurredAt','processingStatus','matchedOrderId'],
- 'device-operations':['operationNo','storeId','deviceId','action','status','acceptedAt'],
+ devices:['name','storeId','deviceType','provider','onlineStatus','observedAt'],
+ 'device-events':['eventType','deviceId','provider','occurredAt','processingStatus','matchedOrderId'],
+ 'device-operations':['operationNo','storeId','deviceId','provider','action','status','acceptedAt'],
  'devices/{deviceId}/persons':['userId','providerPersonId','createdAt'],
- 'access-credentials':['deviceId','userId','credentialType','observedStatus','lastError'],
+ 'access-credentials':['deviceId','provider','userId','credentialType','observedStatus','lastError'],
  staff:['username','role','permissions','status','createdAt']
 }
 lists['customers/{userId}/visits']=lists.visits

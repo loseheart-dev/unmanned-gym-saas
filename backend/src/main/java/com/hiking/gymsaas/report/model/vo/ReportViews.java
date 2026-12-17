@@ -17,7 +17,10 @@ public final class ReportViews {
                         long visitCount, long usedMinutes, long openVisitCount, String provider,
                         OffsetDateTime updatedAt, String paymentChannel, long noShowOrderCount,
                         long overdueVisitCount, long inferredDepartureCount, long suspectedIntrusionCount,
-                        Long lowBatteryEventCount) { }
+                        Long lowBatteryEventCount, long noShowCustomerCount, long openFailureCount,
+                        List<Channel> paymentsByChannel, long offlineCount, long alarmCount) { }
+
+    public record Channel(String channel,long receiptCent,long refundCent,long netReceiptCent) { }
 
     public record RefreshResult(Daily summary, boolean refreshed) { }
 

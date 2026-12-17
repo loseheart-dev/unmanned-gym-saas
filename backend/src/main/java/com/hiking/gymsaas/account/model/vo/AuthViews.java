@@ -7,7 +7,13 @@ public final class AuthViews {
 
     public record Admin(String id, String merchantId, String username, String role, List<String> permissions) { }
     public record Customer(String id, String nickname, boolean phoneVerified) { }
-    public record CustomerProfile(String id, String nickname, String phoneMasked, boolean phoneVerified) { }
+    public record CustomerProfile(String id, String nickname, String phoneMasked, boolean phoneVerified) {
+        @Override public String toString() { return "CustomerProfile[REDACTED]"; }
+    }
+    public record MyProfile(String id, String nickname, String phoneMasked, boolean phoneVerified,
+                            String avatarData, boolean needsProfile) {
+        @Override public String toString() { return "MyProfile[REDACTED]"; }
+    }
     public record AdminToken(String accessToken, String tokenType, long expiresIn, Admin admin) {
         @Override public String toString() { return "AdminToken[credentials=REDACTED]"; }
     }
