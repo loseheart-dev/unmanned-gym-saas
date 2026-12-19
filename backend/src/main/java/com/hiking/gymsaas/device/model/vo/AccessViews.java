@@ -18,7 +18,8 @@ public final class AccessViews {
                             String visitId, OffsetDateTime visitStartedAt, String autoEntryState) { }
 
     public record OrderAccess(String orderId, OffsetDateTime authorizedEndAt, List<Credential> credentials,
-                              boolean canRequestOpen, String unavailableReason, boolean studioPasswordAvailable) { }
+                              boolean canRequestOpen, String unavailableReason, boolean studioPasswordAvailable,
+                              OffsetDateTime accessStartsAt, String servicePhone, String pauseReason) { }
 
     public record Credential(String id, String deviceId, String userId, String credentialType, long generation,
                              Long observedGeneration, String observedStatus, List<Window> windows,

@@ -15,7 +15,6 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Result;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Results;
-import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
@@ -36,20 +35,65 @@ public interface AccessMapper {
     @ResultMap("deviceRow")
     Device device(long id);
 
+    // QR credentials are shared across bookings. A simulator pass is specific to one booking and door.
+    record Grant(Long id, Long generation, Long passId, String reason) {
+        public boolean matches(DeviceOperation operation) {
+            return reason == null && id.equals(operation.getCredentialId()) && generation.equals(operation.getGeneration())
+                    && java.util.Objects.equals(passId, operation.getRequestSummary().path("passId").isNumber()
+                        ? operation.getRequestSummary().path("passId").longValue() : null);
+        }
+    }
+
     @Select("""
-        SELECT c.id,c.generation FROM access_credential c
-        JOIN device d ON d.id=c.device_id AND d.status='ACTIVE' AND d.direction='ENTRY' AND d.online_status='ONLINE'
+        SELECT c.id,c.generation,p.id AS pass_id,
+          CASE WHEN p.state IN ('REMOVING','REVOKED') OR c.observed_status IN ('REVOKED','REVOKING') THEN 'ACCESS_REVOKED'
+               WHEN d.online_status<>'ONLINE' THEN 'DEVICE_OFFLINE'
+               WHEN p.used_at IS NOT NULL THEN 'ENTRY_PROCESSING'
+               WHEN p.state IN ('QUEUED','ISSUED') AND EXISTS (
+                 SELECT 1 FROM simulator_delivery j WHERE j.device_id=d.id AND j.state='FAILED'
+                   AND (j.dedup_key='GRANT:'||p.id OR j.dedup_key='SYNC:'||p.id)) THEN 'ACCESS_UNAVAILABLE'
+               WHEN p.state IN ('QUEUED','ISSUED') OR c.observed_status IN ('GRANTING','NOT_GRANTED')
+                 OR c.observed_generation IS DISTINCT FROM c.generation THEN 'ACCESS_PENDING'
+               WHEN c.observed_status<>'ACTIVE' THEN 'ACCESS_UNAVAILABLE'
+               WHEN #{at}<o.start_at-INTERVAL '5 minutes' OR #{at}>=o.end_at THEN 'OUTSIDE_ACCESS_WINDOW'
+               WHEN #{at}<w.valid_from OR #{at}>=w.valid_to THEN 'ACCESS_UNAVAILABLE'
+          END AS reason
+        FROM access_credential c
+        JOIN device d ON d.id=c.device_id AND d.status='ACTIVE' AND d.direction='ENTRY'
+          AND d.device_type IN ('LOCK','ACCESS') AND d.scan_code IS NOT NULL AND d.capabilities @> '{"remoteOpen":true}'
         JOIN credential_window w ON w.credential_id=c.id AND w.generation=c.generation
+        JOIN booking_order o ON o.id=#{orderId} AND o.merchant_id=c.merchant_id AND o.store_id=c.store_id
+          AND o.user_id=c.user_id AND o.capacity_held AND o.status IN ('RESERVED','IN_USE')
+        LEFT JOIN simulator_pass p ON p.device_id=d.id AND p.order_id=o.id
+          AND NOT EXISTS (SELECT 1 FROM simulator_pass child WHERE child.replaces_id=p.id)
         WHERE c.store_id=#{store} AND c.user_id=#{user} AND (#{device,jdbcType=BIGINT} IS NULL OR c.device_id=#{device,jdbcType=BIGINT})
-          AND c.observed_status='ACTIVE' AND c.observed_generation=c.generation
-          AND w.valid_from<=#{at} AND w.valid_to>#{at}
           AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT))
-          AND NOT EXISTS (SELECT 1 FROM simulator_pass sp JOIN simulator_delivery sd
-            ON sd.device_id=sp.device_id AND sd.reference_id=sp.id AND sd.kind='REVOKE'
-            WHERE sp.device_id=c.device_id AND sp.order_id=#{orderId} AND sd.dedup_key=concat('ADMIN_REVOKE:',sp.id))
-        ORDER BY c.id LIMIT 1 FOR SHARE
+        ORDER BY reason NULLS FIRST, c.id FOR SHARE OF c,d,w
         """)
-    AccessCredential activeGrant(long store,long user,long orderId,Long device,java.time.LocalDateTime at);
+    List<Grant> grants(long store,long user,long orderId,Long device,java.time.LocalDateTime at);
+
+    default Grant activeGrant(long store,long user,long orderId,Long device,java.time.LocalDateTime at) {
+        return grants(store,user,orderId,device,at).stream().filter(g -> g.reason()==null).findFirst().orElse(null);
+    }
+
+    default boolean validReceipt(DeviceOperation operation,java.time.LocalDateTime at) {
+        var grant=activeGrant(operation.getStoreId(),operation.getUserId(),operation.getOrderId(),operation.getDeviceId(),at);
+        return grant!=null && grant.matches(operation);
+    }
+
+    @Select("""
+        SELECT CASE
+          WHEN EXISTS(SELECT 1 FROM visit_session WHERE user_id=#{user} AND status='IN_STORE') THEN 'ALREADY_IN_STORE'
+          WHEN EXISTS(SELECT 1 FROM device_operation WHERE user_id=#{user} AND store_id<>#{store}
+            AND action='OPEN' AND entry_visit_guard IS NULL AND (status='UNKNOWN' OR
+            (status IN ('PENDING','RUNNING') AND request_summary->>'startVisitOnSuccess'='true'))) THEN 'ENTRY_PROCESSING'
+          WHEN (SELECT count(*) FROM visit_session WHERE store_id=#{store} AND status='IN_STORE')+
+            (SELECT count(*) FROM device_operation WHERE action='OPEN' AND store_id=#{store} AND order_id<>#{orderId}
+              AND entry_visit_guard IS NULL AND (status IN ('PENDING','RUNNING','UNKNOWN') OR
+              (status='SUCCEEDED' AND executed_at>LOCALTIMESTAMP(3)-INTERVAL '5 minutes'))) >= #{capacity} THEN 'STORE_FULL'
+        END
+        """)
+    String entryRestriction(long user,long store,long orderId,int capacity);
 
     @Select("SELECT id FROM customer_user WHERE id=#{id} FOR UPDATE")
     Long lockCustomer(long id);
@@ -78,7 +122,7 @@ public interface AccessMapper {
         """)
     List<Long> pendingOpen(long store,long orderId);
 
-    @Select("SELECT id, merchant_id, name, status, admission_paused, capacity FROM store WHERE id = #{id}")
+    @Select("SELECT id, merchant_id, name, status, admission_paused, pause_reason, service_phone, capacity FROM store WHERE id = #{id}")
     Store store(long id);
 
     @Select("SELECT id, name, status FROM merchant WHERE id = #{id}")
@@ -90,7 +134,7 @@ public interface AccessMapper {
     BookingOrder lockOrder(@Param("orderId") long orderId, @Param("userId") long userId);
 
     /** 锁内当前时间（DB UTC），统一门禁判定时间基准。 */
-    @Select("SELECT LOCALTIMESTAMP(3)")
+    @Select("SELECT clock_timestamp()::timestamp(3)")
     java.time.LocalDateTime lockedNow();
 
     /** 只读订单（详情/状态视图用，不加锁）。 */
@@ -105,7 +149,10 @@ public interface AccessMapper {
     /** 同订单未决/已成功的 OPEN 任务：直接返回，不因换幂等键重复开门（Q059）。 */
     @Select("SELECT * FROM device_operation WHERE order_id = #{orderId} AND user_id = #{userId} "
             + "AND action = 'OPEN' AND (status IN ('PENDING','RUNNING','UNKNOWN') "
-            + "OR (status = 'SUCCEEDED' AND entry_visit_guard IS NULL AND executed_at > #{cutoff})) "
+            + "OR (status = 'SUCCEEDED' AND entry_visit_guard IS NULL AND executed_at > #{cutoff} "
+            + "AND NOT EXISTS (SELECT 1 FROM simulator_pass p WHERE p.order_id=device_operation.order_id "
+            + "AND p.device_id=device_operation.device_id AND NOT EXISTS (SELECT 1 FROM simulator_pass child WHERE child.replaces_id=p.id) "
+            + "AND (p.state<>'ACTIVE' OR p.id::text IS DISTINCT FROM device_operation.request_summary->>'passId')))) "
             + "ORDER BY id DESC LIMIT 1 FOR UPDATE")
     @Results(id = "operationRow", value = {
             @Result(column = "request_summary", property = "requestSummary", typeHandler = JacksonTypeHandler.class),

@@ -16,7 +16,7 @@ export async function createVision(){
      modelBasePath:'/camera-models/',cacheSensitivity:0,cacheModels:false,
      filter:{enabled:false,return:false},gesture:{enabled:false},
      hand:{enabled:false},object:{enabled:false},
-     body:{enabled:true,minConfidence:0.4,skipFrames:0},
+     body:{enabled:true,modelPath:__MONO_BODY_MODEL__,minConfidence:0.4,skipFrames:0},
      face:{enabled:false,description:{enabled:false}}
    })
  }

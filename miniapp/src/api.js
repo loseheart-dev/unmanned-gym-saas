@@ -50,9 +50,12 @@ export function request(path,data,method=data ? 'POST':'GET') {
         if(statusCode===401 && auth===token()) save('')
         if(statusCode>=200 && statusCode<300 && body?.code==='OK') resolve(body.data)
         else if(path.startsWith('/access-points/')&&statusCode===404)reject(Error('入口码无效，请扫描门店二维码'))
-        else if(path.endsWith('/open-requests')&&statusCode===409)reject(Error('暂时无法入场，请核对预约时段和门店状态'))
+        else if(path.endsWith('/open-requests')){
+          const message=statusCode===404?'入口码无效，请扫描门店二维码':'暂时无法入场，请核对预约时段和门店状态'
+          reject(Object.assign(Error(message),{statusCode,code:body?.code}))
+        }
         else if(path==='/auth/wechat-login')reject(Error(statusCode===401?'微信授权已失效，请重新登录':'微信登录暂不可用，请稍后重试'))
-        else reject(new Error(path.endsWith('/studio-password')&&statusCode===404?'临时密码尚未生效或已使用，可扫码入场':path.endsWith('/secret')&&statusCode===404?'当前服务未提供临时密码，请扫码入场':body?.message || '请求失败 '+statusCode))
+        else reject(Object.assign(new Error(path.endsWith('/studio-password')&&statusCode===404?'临时密码尚未生效或已使用，可扫码入场':path.endsWith('/secret')&&statusCode===404?'当前服务未提供临时密码，请扫码入场':body?.message || '请求失败 '+statusCode),{statusCode}))
       },
       fail() {
         if(header['Idempotency-Key']) retries.set(signature,id)

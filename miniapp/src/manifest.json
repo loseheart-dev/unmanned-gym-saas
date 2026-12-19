@@ -11,6 +11,10 @@
       "es6": true,
       "minified": true
     },
+    "permission": {
+      "scope.userLocation": {"desc": "用于在场馆列表显示你与门店的距离"}
+    },
+    "requiredPrivateInfos": ["getLocation"],
     "usingComponents": true
   }
 }

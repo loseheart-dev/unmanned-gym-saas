@@ -116,7 +116,7 @@ public class VisitServiceImpl implements VisitService {
                     }
                     boolean canConfirm = DeviceRules.canConfirmEntry(operation.getStatus(), order.getStatus(),
                             operation.getExecutedAt(), order.getStartAt(), order.getEndAt(), admissionAllowed, now);
-                    if (!canConfirm || access.activeGrant(order.getStoreId(),userId,orderId,operation.getDeviceId(),now)==null) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    if (!canConfirm || !access.validReceipt(operation,now)) throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     if (visits.lockActiveVisit(userId, order.getStoreId()) != null) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -213,9 +213,7 @@ public class VisitServiceImpl implements VisitService {
         if (!"OPEN".equals(operation.getAction()) || !"SUCCEEDED".equals(operation.getStatus()) || executed == null ||
                 order == null || !DeviceRules.openWindow(executed,order.getStartAt(),order.getEndAt()) ||
                 !admissionAllowed(order,access.store(order.getStoreId()),access.merchant(order.getMerchantId()))) return false;
-        var grant = access.activeGrant(order.getStoreId(),user,order.getId(),operation.getDeviceId(),executed);
-        if (grant == null || !grant.getId().equals(operation.getCredentialId()) ||
-                !grant.getGeneration().equals(operation.getGeneration())) return false;
+        if (!access.validReceipt(operation,executed)) return false;
         var visit = visits.lockActiveVisit(user, order.getStoreId());
         if (visit != null) {
             if (!"IN_USE".equals(order.getStatus()) || !visits.usedOrderIds(visit.getId()).contains(order.getId()) ||

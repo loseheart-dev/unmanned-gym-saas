@@ -37,7 +37,8 @@ public final class DeviceRules {
                                           boolean admissionAllowed, LocalDateTime nowUtc) {
         if (!"SUCCEEDED".equals(operationStatus) || executedAt == null) return false;
         if (!"RESERVED".equals(orderStatus) || !admissionAllowed) return false;
-        if (nowUtc.isBefore(executedAt) || !openWindow(nowUtc,orderStartAt,orderEndAt)) {
+        if (nowUtc.isBefore(executedAt) || !openWindow(executedAt,orderStartAt,orderEndAt)
+                || !openWindow(nowUtc,orderStartAt,orderEndAt)) {
             return false;
         }
         return nowUtc.isBefore(executedAt.plusMinutes(CONFIRM_WINDOW_MINUTES));

@@ -189,7 +189,7 @@ public class StudioGateway implements DeviceGateway {
     private record Pass(long id,long order,long user,String state,LocalDateTime start,LocalDateTime end) {
         Map<String,String> form(String serial,String pwd) {
             return Map.of("deviceSerial",serial,"tmpPwdEnable","1","userName","order-"+order,
-                    "beginTime",TIME.format(start.plusHours(8)),"endTime",TIME.format(end.plusHours(8)),
+                    "beginTime",TIME.format(start.minusMinutes(com.hiking.gymsaas.device.service.DeviceRules.EARLY_OPEN_MINUTES).plusHours(8)),"endTime",TIME.format(end.plusHours(8)),
                     "tmpPwd",pwd,"tmpPwdNum","1");
         }
     }
@@ -225,7 +225,7 @@ public class StudioGateway implements DeviceGateway {
         if (OPEN.equals(path) && "OPEN".equals(command.get("kind")) && "open".equals(form.get("cmd"))) {
             var op=access.operation(id);
             if (op==null || op.getDeviceId()!=d || !"OPEN".equals(op.getAction())) throw new IllegalArgumentException();
-            var order=access.orderForRead(op.getOrderId());
+            var order=access.lockOrder(op.getOrderId(),op.getUserId());
             var now=access.lockedNow();
             boolean allowed=online && "PENDING".equals(op.getStatus()) && now.isBefore(op.getAcceptedAt().plusMinutes(2))
                     && com.hiking.gymsaas.device.service.DeviceRules.openWindow(now,order.getStartAt(),order.getEndAt())
@@ -233,7 +233,7 @@ public class StudioGateway implements DeviceGateway {
                     && !Boolean.TRUE.equals(access.store(order.getStoreId()).getAdmissionPaused())
                     && "ACTIVE".equals(access.merchant(order.getMerchantId()).getStatus())
                     && !Boolean.TRUE.equals(access.blockedCustomer(order.getMerchantId(),order.getUserId()))
-                    && access.activeGrant(order.getStoreId(),order.getUserId(),order.getId(),d,now)!=null
+                    && access.validReceipt(op,now)
                     && !"FAILURE".equals(device.getMockScenario());
             push(d,"OPEN_RESULT","RESULT:"+id,10004,Map.of("operationId",Long.toString(id),
                     "result",allowed?"SUCCEEDED":"FAILED","eventType",51539));
@@ -244,7 +244,7 @@ public class StudioGateway implements DeviceGateway {
             if (!form.entrySet().containsAll(p.form(device.getProviderDeviceId(),pin(id)).entrySet()))
                 throw new IllegalArgumentException();
             if ("QUEUED".equals(p.state)) {
-                if (!online || db.queryForObject("""
+                if (!online || !eligible(id,d) || db.queryForObject("""
                     SELECT COUNT(*) FROM simulator_pass WHERE device_id=? AND state IN ('ISSUED','ACTIVE','REMOVING')
                     """,Integer.class,d)>=5) return Map.of("waiting",true);
                 if (db.update("""
@@ -296,8 +296,12 @@ public class StudioGateway implements DeviceGateway {
                         """,Boolean.class,device,"EPS:"+key,b.toString()))) throw new IllegalArgumentException();
                 } else if (sync) {
                     boolean grant="PASS_ISSUED".equals(event);
+                    long passId=b.required("monoPass").asLong();
+                    if (grant && "ISSUED".equals(pass(passId,device).state) && !eligible(passId,device)) {
+                        throw new IllegalStateException("Grant eligibility changed before acknowledgement");
+                    }
                     db.update("UPDATE simulator_pass SET state=? WHERE id=? AND device_id=? AND state=?",
-                        grant?"ACTIVE":"REVOKED",b.required("monoPass").asLong(),device,grant?"ISSUED":"REMOVING");
+                        grant?"ACTIVE":"REVOKED",passId,device,grant?"ISSUED":"REMOVING");
                 } else accepted.add(rows.getFirst());
             }
             return accepted;
@@ -315,6 +319,66 @@ public class StudioGateway implements DeviceGateway {
         return d;
     }
 
+    private static final String PASS_CONTEXT="""
+        FROM simulator_pass p JOIN booking_order o ON o.id=p.order_id
+        JOIN device d ON d.id=p.device_id AND d.store_id=o.store_id AND d.merchant_id=o.merchant_id
+        JOIN store s ON s.id=d.store_id JOIN merchant m ON m.id=s.merchant_id
+        JOIN merchant_customer c ON c.merchant_id=m.id AND c.user_id=o.user_id
+        JOIN customer_user u ON u.id=c.user_id
+        """;
+    private static final String ELIGIBLE="""
+        p.used_at IS NULL AND d.provider='MOCK' AND d.status='ACTIVE' AND d.device_type='LOCK'
+        AND d.direction='ENTRY' AND d.scan_code IS NOT NULL AND d.capabilities @> '{"remoteOpen":true}'
+        AND d.mock_scenario='SUCCESS' AND d.online_status='ONLINE'
+        AND m.status='ACTIVE' AND s.status='OPEN' AND NOT s.admission_paused AND NOT c.blocked
+        AND u.status='ACTIVE' AND o.status='RESERVED' AND o.capacity_held AND o.end_at>clock_timestamp()::timestamp
+        AND EXISTS (SELECT 1 FROM access_credential a JOIN credential_window w ON w.credential_id=a.id
+          AND w.generation=a.generation AND w.basis_order_ids @> jsonb_build_array(o.id::text)
+          WHERE a.device_id=d.id AND a.user_id=u.id AND a.credential_type='QR'
+            AND a.observed_status='ACTIVE' AND a.observed_generation=a.generation
+            AND w.valid_to>clock_timestamp()::timestamp
+            AND w.valid_from<=GREATEST(clock_timestamp()::timestamp,o.start_at-INTERVAL '5 minutes'))
+        """;
+    private static final String REISSUABLE="""
+        p.state='REVOKED' AND EXISTS (SELECT 1 FROM simulator_delivery j
+          WHERE j.device_id=p.device_id AND j.reference_id=p.id AND j.kind='REVOKE'
+            AND j.dedup_key='ADMIN_REVOKE:'||p.id)
+        """;
+    private boolean eligible(long pass,long device) {
+        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 "+PASS_CONTEXT+
+            " WHERE p.id=? AND p.device_id=? AND "+ELIGIBLE+")",Boolean.class,pass,device));
+    }
+
+    @Transactional
+    public Map<String,String> reissue(long store,long device,long pass) {
+        gate(store,device);
+        long merchant=CurrentIdentity.merchantId();
+        var owners=db.queryForList("SELECT o.user_id "+PASS_CONTEXT+
+                " WHERE p.id=? AND p.device_id=? AND o.merchant_id=? AND o.store_id=?",
+                Long.class,pass,device,merchant,store);
+        if (owners.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
+        access.lockCustomer(owners.getFirst());
+        var orders=db.queryForList("SELECT o.id "+PASS_CONTEXT+
+                " WHERE p.id=? AND p.device_id=? AND o.merchant_id=? AND o.store_id=? AND "+REISSUABLE+
+                " AND "+ELIGIBLE+" FOR UPDATE OF p,o FOR SHARE OF d,s,m,c,u",Long.class,pass,device,merchant,store);
+        if (orders.isEmpty()) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        long order=orders.getFirst();
+        // The revoked pass itself is the idempotency key. A late retry never advances a later generation.
+        var existing=db.queryForList("SELECT id FROM simulator_pass WHERE replaces_id=?",Long.class,pass);
+        if (!existing.isEmpty()) return Map.of("passId",existing.getFirst().toString());
+        var previous=db.queryForList("SELECT id FROM simulator_pass WHERE device_id=? AND order_id=?",Long.class,device,order);
+        var forbidden=new HashSet<String>();
+        previous.forEach(id->forbidden.add(pin(id)));
+        long next;
+        do {
+            next=db.queryForObject("SELECT nextval(pg_get_serial_sequence('simulator_pass','id'))",Long.class);
+        } while (forbidden.contains(pin(next)));
+        db.update("INSERT INTO simulator_pass(id,device_id,order_id,replaces_id) VALUES(?,?,?,?)",next,device,order,pass);
+        audit.append(merchant,"STUDIO_PASS_REISSUED","DEVICE",device,"重新下发模拟门锁通行权限",
+                Map.of("storeId",store,"orderId",order,"previousPassId",pass,"passId",next));
+        return Map.of("passId",Long.toString(next));
+    }
+
     public Map<String,?> status(long store,long id) {
         var d=gate(store,id);
         var data=db.queryForMap("""
@@ -328,10 +392,11 @@ public class StudioGateway implements DeviceGateway {
         data.put("battery", d.getBatteryPercent());
         data.put("lock", "LOCK".equals(d.getDeviceType()));
         data.put("passes",db.queryForList("""
-            SELECT p.id,p.state,o.order_no "orderNo",to_char(o.start_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validFrom",
+            SELECT p.id::text AS id,p.state,o.order_no "orderNo",to_char(o.start_at-INTERVAL '5 minutes','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validFrom",
                    to_char(o.end_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validTo"
-            FROM simulator_pass p JOIN booking_order o ON o.id=p.order_id
+            , (""" + REISSUABLE + " AND " + ELIGIBLE + ") AS \"canReissue\" " + PASS_CONTEXT + """
             WHERE p.device_id=? AND o.store_id=? AND o.merchant_id=? AND o.status='RESERVED'
+              AND NOT EXISTS (SELECT 1 FROM simulator_pass child WHERE child.replaces_id=p.id)
               AND p.used_at IS NULL AND o.end_at>LOCALTIMESTAMP(3)
             ORDER BY o.start_at,p.id
             """,id,store,CurrentIdentity.merchantId()));
@@ -348,6 +413,7 @@ public class StudioGateway implements DeviceGateway {
             """,Long.class,pass,device,merchant,store);
         if (owner.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
         access.lockCustomer(owner.getFirst());
+        access.lockOrder(pass(pass,device).order,owner.getFirst());
         // 在设备回执到达前也阻止该订单从这把锁扫码。其他订单可能共享同一个通行时间窗。
         if (db.update("""
             WITH revoked AS (
@@ -392,6 +458,7 @@ public class StudioGateway implements DeviceGateway {
                 if (capacity==null || order==null || !"RESERVED".equals(order.getStatus())
                         || access.otherActiveStore(pass.user,store)!=null || access.otherPendingEntry(pass.user,store)!=null
                         || access.occupancy(store).size()+access.pendingOpen(store,pass.order).size()>=capacity
+                        || !eligible(pass.id,id) || access.entryRestriction(pass.user,store,pass.order,capacity)!=null
                         || access.activeGrant(store,pass.user,pass.order,id,access.lockedNow())==null
                         || db.update("UPDATE simulator_pass SET used_at=LOCALTIMESTAMP(3) WHERE id=? AND state='ACTIVE' AND used_at IS NULL",pass.id)!=1)
                     throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -407,16 +474,8 @@ public class StudioGateway implements DeviceGateway {
     }
 
     private List<Long> validPasses(Long device,Long order,Long user) {
-        return db.queryForList("""
-            SELECT p.id FROM simulator_pass p JOIN device d ON d.id=p.device_id
-            JOIN booking_order o ON o.id=p.order_id AND o.store_id=d.store_id
-            JOIN store s ON s.id=d.store_id JOIN merchant m ON m.id=s.merchant_id
-            JOIN merchant_customer c ON c.merchant_id=m.id AND c.user_id=o.user_id
-            JOIN customer_user u ON u.id=c.user_id
-            WHERE p.state='ACTIVE' AND p.used_at IS NULL AND d.provider='MOCK' AND d.status='ACTIVE'
-              AND m.status='ACTIVE' AND s.status='OPEN' AND NOT s.admission_paused AND NOT c.blocked
-              AND u.status='ACTIVE' AND o.status='RESERVED' AND o.capacity_held AND d.online_status='ONLINE'
-              AND o.start_at<=LOCALTIMESTAMP(3) AND o.end_at>LOCALTIMESTAMP(3)
+        return db.queryForList("SELECT p.id "+PASS_CONTEXT+" WHERE "+ELIGIBLE+"""
+              AND p.state='ACTIVE' AND o.start_at-INTERVAL '5 minutes'<=clock_timestamp()::timestamp
               AND p.device_id=COALESCE(?::bigint,p.device_id) AND o.id=COALESCE(?::bigint,o.id)
               AND o.user_id=COALESCE(?::bigint,o.user_id) ORDER BY p.id
             """,Long.class,device,order,user);
@@ -431,7 +490,11 @@ public class StudioGateway implements DeviceGateway {
         limiter.check("studio-secret",String.valueOf(user),10,60);
         var active=validPasses(null,order,user);
         if (active.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
-        return Map.of("password",pin(active.getFirst()),"validTo",access.orderForRead(order).getEndAt().atOffset(ZoneOffset.UTC));
+        var booking=access.orderForRead(order);
+        var store=access.store(booking.getStoreId());
+        if (access.entryRestriction(user,store.getId(),order,store.getCapacity())!=null)
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        return Map.of("password",pin(active.getFirst()),"validTo",booking.getEndAt().atOffset(ZoneOffset.UTC));
     }
 
     public Map<String,?> page(String path,Map<String,String> form) {

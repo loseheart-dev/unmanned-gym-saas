@@ -2,5 +2,6 @@
 export default {}
 </script>
 <style>
-page { background:#0a0a0b; color:#f2f1ee; font:30rpx/1.5 -apple-system,sans-serif; }
+@import './inter.css';
+page{background:#101012;color:#f3f3f4;font:400 14px/1.55 Inter,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
 </style>

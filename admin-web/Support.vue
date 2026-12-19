@@ -6,8 +6,8 @@ import {desk,uid,route} from './api.js'
 import {show} from './labels.js'
 import Panel from './Panel.vue'
 import Handoff from './Handoff.vue'
-const props=defineProps({path:String}),emit=defineEmits(['changed'])
-const {user,allowed}=inject('ctx')
+const props=defineProps({path:String})
+const {user,allowed,subscribeTickets,alerts}=inject('ctx')
 const sent=props.path==='messages',page=ref(1),rows=ref([]),shops=ref([]),focus=ref(),draft=ref(''),filter=ref(''),busy=ref(false),error=ref(''),form=ref(),contact=ref(false),related=ref(false)
 const can=code=>!user.value.demo&&(user.value.role==='ADMIN'||user.value.permissions?.includes(code))
 const mine=computed(()=>!focus.value?.assigneeId||String(focus.value.assigneeId)===String(user.value.id))
@@ -15,13 +15,13 @@ const shown=computed(()=>rows.value.filter(r=>!filter.value||r.category===filter
 const titles={FAULT:'故障反馈',SOS:'现场求助',APPEAL:'费用申诉'},status={OPEN:'待受理',PROCESSING:'处理中',RESOLVED:'已办结'}
 const stamp=x=>x?show('time',x.endsWith('Z')?x.replace(' ','T'):x+'Z'):'—'
 const shop=id=>shops.value.find(s=>s.id===id)?.name
-let timer,sequence=0,sendKey
+let unsubscribe,sequence=0,sendKey
 async function load(){
  const n=++sequence
  try{
   const list=await desk(props.path+'?page='+page.value)
   if(n===sequence){rows.value=list;error.value=''}
- }catch(e){error.value=e.message}
+ }catch(e){if(n===sequence){rows.value=[];error.value=e.message}}
 }
 async function open(row){
  try{
@@ -31,7 +31,7 @@ async function open(row){
  }catch(e){ElMessage.error(e.message)}
 }
 async function refresh(){
- await load();if(focus.value)await open(focus.value);emit('changed')
+ await Promise.all([load(),alerts(),focus.value&&open(focus.value)])
 }
 async function save(fn){
  if(busy.value)return
@@ -77,11 +77,11 @@ async function configure(){
  try{shops.value=await desk('support/stores');contact.value=true}catch(e){ElMessage.error(e.message)}
 }
 onMounted(async()=>{
- await load()
- if(!sent&&!user.value.demo)timer=setInterval(load,12000)
+ if(!sent&&!user.value.demo)unsubscribe=subscribeTickets(load)
+ load()
  if(sent)try{shops.value=await desk('support/stores')}catch(e){error.value=e.message}
 })
-onUnmounted(()=>clearInterval(timer))
+onUnmounted(()=>{unsubscribe?.();sequence++})
 </script>
 <template>
 <section class="workspace">

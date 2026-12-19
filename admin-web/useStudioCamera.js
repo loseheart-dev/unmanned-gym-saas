@@ -1,5 +1,6 @@
 import {ref,watch,onBeforeUnmount} from 'vue'
 import {studioMedia,studioCall} from './api'
+import {visiblePoll} from './visiblePoll.js'
 
 // 与模拟页共用生命周期。切换子页只隐藏播放器，切店、退出和停止才释放采集设备。
 export function useStudioCamera(store,viewing){
@@ -127,31 +128,29 @@ export function useStudioCamera(store,viewing){
   const i=clips.value.indexOf(selected.value)
   if(i>0&&Number(clips.value[i-1].slice(0,13))-Number(selected.value.slice(0,13))<9000)play(clips.value[i-1])
  }
- watch([store,viewing,running,selected],async()=>{
+ watch([store,viewing,running,selected],(_,__,cleanup)=>{
   const key=++viewer
   replace(remote)
   if(!store.value||!viewing.value||running.value||selected.value)return
-  while(key===viewer){
+  cleanup(visiblePoll(async()=>{
    try{
     const blob=await studioMedia(store.value,'frame')
     if(key!==viewer)return
     replace(remote,blob)
     previewError.value=''
    }catch{if(key===viewer){replace(remote);previewError.value='实时画面暂不可用'}}
-   await pause(350)
-  }
+  },350))
  })
- watch([store,viewing],async()=>{
+ watch([store,viewing],(_,__,cleanup)=>{
   const key=++history
   play('')
   if(!store.value||!viewing.value)return
-  while(key===history){
+  cleanup(visiblePoll(async()=>{
    try{
     const items=await studioCall(store.value,'video/clips')
     if(key===history)clips.value=items
    }catch(e){if(key===history)warning.value=e.message}
-   await pause(2500)
-  }
+  },2500))
  })
  function reset(){
   ++viewer

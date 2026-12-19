@@ -24,7 +24,7 @@ export function benefit(o){
   return money(o.baseAmountCent)
 }
 export function chargeLabel(b){
-  return ({FIXED_SLOT:'固定时段',ACTUAL_MINUTE_V1:'按实际分钟',MIXED:'混合计费'})[b.basePricingMode]||'按订单规则'
+  return ({FIXED_SLOT:'固定时段',CARD_ONLY:'会员卡',ACTUAL_MINUTE_V1:'按实际分钟',MIXED:'混合计费'})[b.basePricingMode]||'按订单规则'
 }
 
 // basePaidCent 是扣除已退金额后的净额。连续预约按订单明细合计原始预付。

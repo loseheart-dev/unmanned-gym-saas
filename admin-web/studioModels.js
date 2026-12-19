@@ -1,26 +1,31 @@
+import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import {fileURLToPath} from 'node:url'
 
 export function studioModels() {
-  const files=new Map()
-  for(const model of ['movenet-lightning']){
-    for(const ext of ['bin','json']){
-      const name=model+'.'+ext
-      files.set('/camera-models/'+name,fileURLToPath(new URL('./node_modules/@vladmandic/human/models/'+name,import.meta.url)))
-    }
-  }
+  const read=ext=>readFileSync(new URL('./node_modules/@vladmandic/human/models/movenet-lightning.'+ext,import.meta.url))
+  const weights=read('bin'),json=read('json')
+  // 模型清单与权重一起换版本，旧标签页也只会请求同一版本的文件。
+  const hash=createHash('sha256').update(json).update(weights).digest('hex').slice(0,16)
+  const base='movenet-lightning-'+hash
+  const manifest=JSON.parse(json)
+  manifest.weightsManifest[0].paths=[base+'.bin']
+  const files=new Map([
+    ['/camera-models/'+base+'.json',JSON.stringify(manifest)],
+    ['/camera-models/'+base+'.bin',weights]
+  ])
   return {
     name:'studio-models',
+    config(){return {define:{__MONO_BODY_MODEL__:JSON.stringify(base+'.json')}}},
     configureServer(server){
       server.middlewares.use((req,res,next)=>{
-        const file=files.get(req.url.split('?')[0])
-        if(!file)return next()
-        res.setHeader('Content-Type',file.endsWith('.json')?'application/json':'application/octet-stream')
-        res.end(readFileSync(file))
+        const path=req.url.split('?')[0]
+        if(!files.has(path))return next()
+        res.setHeader('Content-Type',path.endsWith('.json')?'application/json':'application/octet-stream')
+        res.end(files.get(path))
       })
     },
     generateBundle(){
-      for(const [name,path] of files)this.emitFile({type:'asset',fileName:name.slice(1),source:readFileSync(path)})
+      for(const [name,source] of files)this.emitFile({type:'asset',fileName:name.slice(1),source})
     }
   }
 }

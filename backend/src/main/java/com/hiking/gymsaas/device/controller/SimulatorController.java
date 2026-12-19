@@ -68,6 +68,12 @@ public class SimulatorController {
         return ApiResponse.ok(true);
     }
 
+    @PostMapping("/admin/studio/{store}/devices/{device}/passes/{pass}/reissue")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<?> reissue(@PathVariable long store,@PathVariable long device,@PathVariable long pass) {
+        return ApiResponse.ok(gateway.reissue(store,device,pass));
+    }
+
     public record Input(String event, String code) {}
 
     @PostMapping("/admin/studio/{store}/devices/{device}")

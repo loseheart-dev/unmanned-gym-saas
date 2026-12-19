@@ -1,22 +1,34 @@
 <script setup>
+import MonoHeader from '../components/MonoHeader.vue'
+import MonoIcon from '../components/MonoIcon.vue'
+import RecordRow from '../components/RecordRow.vue'
+import {openScreen} from '../navigation.mjs'
 import {ref,computed} from 'vue'
 import {onLoad,onShow,onPullDownRefresh} from '@dcloudio/uni-app'
 import {request} from '../api'
 import {serviceTitles as titles,serviceStatus as status,support} from '../support.mjs'
 import {paymentLabel} from '../history.mjs'
-import {stamp,money} from '../time.mjs'
+import {money} from '../time.mjs'
+import {supportTime as time,inboxRows} from '../supportTime.mjs'
 const mode=ref(''),context=ref({}),stores=ref([]),store=ref({}),text=ref(''),photo=ref(''),rows=ref([]),task=ref(),busy=ref(false),error=ref(''),page=ref(1),more=ref(false)
-const time=x=>x?stamp(/(Z|[+-]\d\d:\d\d)$/.test(x)?x.replace(' ','T'):x+'Z'):''
+const eventTime=value=>time(value,import.meta.env.VITE_SUPPORT_JDBC_ZONE==='Asia/Shanghai')
+const now=ref(Date.now())
+const messages=computed(()=>inboxRows(rows.value,now.value,import.meta.env.VITE_SUPPORT_JDBC_ZONE==='Asia/Shanghai'))
+const unreadCount=computed(()=>rows.value.filter(row=>row.unread).length)
 const preview=computed(()=>photo.value?'data:image/jpeg;base64,'+photo.value:'')
 const sos=computed(()=>mode.value==='SOS')
 const notice=title=>uni.showToast({title,icon:'none'})
-async function run(fn){
+async function run(fn,toastOnError=false){
  if(busy.value)return
  busy.value=true;error.value=''
- try{await fn()}catch(e){error.value=e.message||'加载失败，请重试'}finally{busy.value=false}
+ try{await fn()}catch(e){
+  if(toastOnError)notice(e.message||'操作失败，请重试')
+  else error.value=(e.message||'加载失败').replace(/，请重试$/,'')
+ }finally{busy.value=false}
 }
 function title(){uni.setNavigationBarTitle({title:titles[mode.value]||'会员服务'})}
 async function refresh(append=false){
+ now.value=Date.now()
  if(mode.value==='detail'){
   task.value=await request('/support/'+context.value.id)
   photo.value=task.value.photo||''
@@ -78,38 +90,54 @@ function call(){
  if(store.value.phone)uni.makePhoneCall({phoneNumber:store.value.phone})
 }
 function read(row){
+ if(row&&!row.unread&&!row.task&&!row.order&&!row.payment)return
  run(async()=>{
   if(!row||row.unread)await request('/messages/'+(row?.mid||'all')+'/read',{})
-  if(row)row.unread=false
-  else rows.value.forEach(x=>x.unread=false)
-  if(row?.taskId)support('detail',{id:row.taskId})
- })
+  for(const item of rows.value)if(!row||item.mid===row.mid)item.unread=false
+  if(row?.task)support('detail',{id:row.task})
+  if(row?.order)openScreen('reservation',{order:{id:row.order}})
+  if(row?.payment)uni.navigateTo({url:'/pages/details?p=payment&id='+encodeURIComponent(row.payment)})
+ },true)
 }
 onLoad(q=>{context.value={...q};mode.value=q.mode;title()})
 onShow(()=>run(refresh))
 onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
 </script>
 <template>
-<view class="shell service">
+<view class="shell service" :class="{inbox:mode==='messages',records:mode==='cases'||mode==='detail'}">
+ <MonoHeader :title="titles[mode]||'会员服务'"/>
  <view v-if="busy" class="loading"/>
- <view v-if="error" class="warning" @tap="run(refresh)">{{error}} · 重试</view>
+ <view v-if="error" class="flex warning" role="button" @tap="run(refresh)"><text class="grow">{{error}}</text><text>重试</text></view>
  <template v-if="mode==='cases'">
   <view class="flex shortcuts">
-   <view @tap="support('FAULT')" role="button"><uni-icons type="compose" color="#ff7147" :size="24"/>故障反馈</view>
-   <view @tap="support('APPEAL')" role="button"><uni-icons type="wallet" color="#ff7147" :size="24"/>费用申诉</view>
-   <view @tap="support('SOS')" role="button"><uni-icons type="phone" color="#ff7147" :size="24"/>现场求助</view>
+   <view @tap="support('FAULT')" role="button"><uni-icons type="compose" color="#ff865a" :size="24"/>故障反馈</view>
+   <view @tap="support('APPEAL')" role="button"><uni-icons type="wallet" color="#ff865a" :size="24"/>费用申诉</view>
+   <view @tap="support('SOS')" role="button"><uni-icons type="phone" color="#ff865a" :size="24"/>现场求助</view>
   </view>
   <view class="title">处理记录</view>
-  <view v-for="r in rows" :key="r.id" class="caseRow" @tap="support('detail',{id:r.id})">
-   <view class="flex"><text>{{titles[r.category]}}</text><text class="signal">{{status[r.status]}}</text></view>
-   <view class="sub">{{r.description}}</view><view class="muted">{{r.storeName}} · {{time(r.createdAt)}}</view>
-  </view>
+  <RecordRow v-for="(r,i) in rows" :key="r.id" :first="i===0" icon="MessageCircle" :title="titles[r.category]"
+    :subtitle="r.description" :note="r.storeName+' · '+time(r.createdAt)" :amount="status[r.status]" :highlight="r.status!=='RESOLVED'"
+    quiet link @select="support('detail',{id:r.id})"/>
  </template>
  <template v-else-if="mode==='messages'">
-  <view class="flex"><view class="title">我的消息</view><text class="muted" @tap="read()">全部已读</text></view>
-  <view v-for="r in rows" :key="r.mid" class="caseRow" @tap="read(r)">
-   <view class="flex"><view><text class="unread" v-if="r.unread"/>{{r.title}}</view><text class="muted">{{time(r.stamp)}}</text></view>
-   <view class="sub">{{r.content}}</view><view class="signal" v-if="r.taskId">查看进度 ›</view>
+  <view v-if="unreadCount" class="flex inbox-tools">
+   <text>{{more?'有未读消息':unreadCount+' 条未读'}}</text>
+   <button class="mark-all" :disabled="busy" @tap="read()"><MonoIcon name="CheckCheck" tone="accent" :size="17"/>全部已读</button>
+  </view>
+  <view v-for="r in messages" :key="r.mid" class="message-wrap">
+   <view v-if="r.heading" class="group">{{r.heading}}</view>
+   <view class="message" :class="{fresh:r.unread,ruled:!r.heading}"
+     :role="r.unread||r.task||r.order||r.payment?'button':undefined" :hover-class="r.unread||r.task||r.order||r.payment?'pressed':'none'" @tap="read(r)">
+    <view class="badge"><MonoIcon :name="r.icon" :tone="r.unread?'accent':'muted'" :size="19"/></view>
+    <view class="grow">
+     <view class="flex message-head">
+      <view class="grow message-title">{{r.title}}<text v-if="r.unread" class="unread" aria-label="未读"/></view>
+      <text class="message-time">{{r.time}}</text>
+     </view>
+     <view class="message-body">{{r.body}}</view>
+     <view v-if="r.task" class="progress-link">查看进度 <MonoIcon name="ChevronRight" tone="accent" :size="14"/></view>
+    </view>
+   </view>
   </view>
  </template>
  <template v-else-if="mode==='detail'">
@@ -121,23 +149,20 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
    <image v-if="photo" :src="preview" mode="widthFix" class="photo"/></view>
    <view class="row" v-for="p in task.payments" :key="p.paymentNo">{{paymentLabel(p.channel)}} · {{p.kind==='RECEIPT'?'收款':'退款'}}<text>{{money(p.amountCent)}}</text></view>
    <view class="title">处理进度</view>
-   <view class="step" v-for="(h,i) in task.history" :key="i"><view class="flex">{{h.action}}<text class="muted">{{time(h.createdAt)}}</text></view><view class="sub">{{h.content}}</view></view>
+   <view class="step" v-for="(h,i) in task.history" :key="i"><view class="flex">{{h.action}}<text class="muted">{{eventTime(h.createdAt)}}</text></view><view class="sub">{{h.content}}</view></view>
    <view class="step" v-if="task.resolution&&task.history[task.history.length-1]?.action!=='已办结'">已办结<view class="sub">{{task.resolution}}</view></view>
    <button class="line" v-if="task.status!=='RESOLVED'" @tap="run(refresh)">刷新进度</button>
   </template>
  </template>
  <template v-else>
-  <view class="big">{{titles[mode]}}</view>
   <view v-if="sos" class="warning">如有人身危险，请立即拨打 110 或 120。门店消息可能无法即时响应。</view>
   <template v-if="mode==='APPEAL'&&!payment">
    <view class="title">选择申诉交易</view>
-   <view class="caseRow" v-for="r in rows" :key="r.id" role="button" @tap="run(()=>selectPayment(r))">
-    <view class="flex"><text>{{business(r)}} · {{r.storeName||r.merchantName}}</text><text>{{money(r.amountCent)}} ›</text></view>
-    <view class="sub">{{paymentLabel(r.channel)}} · {{time(r.completedAt)}}</view>
-    <view class="muted">{{r.paymentNo}}</view>
-   </view>
+   <RecordRow v-for="(r,i) in rows" :key="r.id" :first="i===0" icon="CreditCard" accent link
+     :title="business(r)+' · '+(r.storeName||r.merchantName)" :subtitle="paymentLabel(r.channel)+' · '+time(r.completedAt)"
+     :note="r.paymentNo" :amount="money(r.amountCent)" @select="run(()=>selectPayment(r))"/>
    <view v-if="!busy&&!error&&!rows.length" class="empty">暂无可申诉的收退款记录</view>
-   <button v-if="more" class="line" @tap="run(()=>refresh(true))">加载更多</button>
+   <button v-if="more" class="line" :disabled="busy" @tap="run(()=>refresh(true),true)">加载更多</button>
   </template>
   <template v-else>
   <view class="caseRow" v-if="payment">
@@ -160,18 +185,35 @@ onPullDownRefresh(()=>run(refresh).finally(()=>uni.stopPullDownRefresh()))
  </template>
  <template v-if="mode==='cases'||mode==='messages'">
   <view class="empty" v-if="!busy&&!error&&!rows.length">{{mode==='cases'?'暂无处理记录':'暂无消息'}}</view>
-  <button v-if="more" class="line" @tap="run(()=>refresh(true))">加载更多</button>
+  <button v-if="more" class="line" :disabled="busy" @tap="run(()=>refresh(true),true)">加载更多</button>
  </template>
 </view>
 </template>
-<style src="./mono.css"></style>
-<style scoped>
-.service .title{margin:42rpx 0 20rpx}.service .big{margin:18rpx 0 38rpx}
-.shortcuts>view{flex:1;display:flex;flex-direction:column;gap:14rpx;padding:32rpx 0;align-items:center;background:var(--panel);border-radius:24rpx;font-size:27rpx}
-.caseRow{padding:32rpx 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}
-.caseRow .sub,.step .sub,.caseRow .muted{margin-top:10rpx}
-.service textarea{background:var(--panel);width:100%;height:260rpx;border-radius:24rpx;padding:24rpx;box-sizing:border-box}
-.photo{width:200rpx;border-radius:18rpx;margin:22rpx 24rpx 0 0}
-.step{margin-left:12rpx;border-left:2rpx solid var(--edge);padding:0 0 42rpx 32rpx;position:relative}
-.step:before{content:'';position:absolute;top:12rpx;left:-8rpx;width:14rpx;height:14rpx;border-radius:50%;background:#ff7147}
+<style>
+/* 微信构建会用后一个 style 块覆盖外链样式，公共规则和页面规则必须一同打包。 */
+@import './mono.css';
+.service.records,.service.inbox{padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+.inbox .inbox-tools{min-height:44px;color:#bdbdc5}
+.inbox .mark-all{margin:0;padding:0;gap:6px;width:auto;background:transparent;color:var(--accent);font-size:14px;font-weight:400;line-height:1.55;min-height:44px;display:flex;align-items:center}
+.inbox .group{margin-top:15px;color:#9c9ca7;font-size:12px}
+.inbox .message{display:flex;align-items:flex-start;gap:12px;padding:15px 0 17px;overflow-wrap:anywhere}
+.inbox .ruled{border-top:1px solid #242428}
+.inbox .pressed{opacity:.55}
+.inbox .message-head{gap:6px}
+.inbox .message-title{flex:0 1 auto;font-size:16px;font-weight:500;color:#dedee2}
+.inbox .fresh .message-title{color:white;font-weight:600}
+.inbox .unread{margin:0 0 3px 7px}
+.inbox .message-time{flex-shrink:0;white-space:nowrap;font-size:12px;color:var(--muted)}
+.inbox .message-body{margin-top:4px;line-height:1.65;color:#bdbdc5;white-space:pre-wrap}
+.inbox .progress-link{min-height:22.68px;margin-top:6px;color:var(--accent)}
+@media(max-width:370px){.inbox .message{gap:8px}.inbox .badge{width:30px;height:30px}.inbox .message-title{font-size:14px}}
+.inbox .empty{text-align:center;padding-top:22vh}
+.service .title{margin:21px 0 10px}.service .big{margin:9px 0 19px}
+.service .shortcuts>view{flex:1;display:flex;flex-direction:column;gap:7px;padding:16px 0;align-items:center;background:var(--panel);border-radius:12px;font-size:13px}
+.service .caseRow{padding:16px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}
+.service .caseRow .sub,.service .step .sub,.service .caseRow .muted{margin-top:5px}
+.service textarea{background:var(--panel);width:100%;height:130px;border-radius:12px;padding:12px;box-sizing:border-box}
+.service .photo{width:100px;border-radius:9px;margin:11px 12px 0 0}
+.service .step{margin-left:6px;border-left:1px solid var(--edge);padding:0 0 21px 16px;position:relative}
+.service .step:before{content:'';position:absolute;top:6px;left:-4px;width:7px;height:7px;border-radius:50%;background:#ff865a}
 </style>

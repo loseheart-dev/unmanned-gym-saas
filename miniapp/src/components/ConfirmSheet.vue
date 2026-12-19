@@ -42,12 +42,12 @@ defineExpose({ask})
  </uni-popup>
 </template>
 <style scoped>
-.confirmation{padding:46rpx 38rpx calc(38rpx + env(safe-area-inset-bottom));border-radius:36rpx 36rpx 0 0;background:#1b1b1f;border-top:1px solid #36363a;color:#fafafa}
-.heading{font-size:38rpx;line-height:1.35;font-weight:600}
-.explanation{font-size:29rpx;line-height:1.65;color:#c0c0c8;margin:18rpx 0 38rpx;max-height:40vh;overflow:auto}
-.choices{display:flex;gap:20rpx}
-.choices button{flex:1;font-size:30rpx;font-weight:550;margin:0;border-radius:20rpx;min-height:92rpx;line-height:92rpx}
+.confirmation{padding:23px 19px calc(19px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;background:#202024;border-top:1px solid #36363a;color:#fafafa}
+.heading{font-size:19px;line-height:1.35;font-weight:600}
+.explanation{font-size:14px;line-height:1.65;color:#c0c0c8;margin:9px 0 19px;max-height:40vh;overflow:auto}
+.choices{display:flex;gap:10px}
+.choices button{flex:1;font-size:15px;font-weight:550;margin:0;border-radius:14px;min-height:46px;line-height:46px}
 .cancel{background:#2c2c31;color:#fafafa}
-.accept{background:#ff794e;color:#201009}
+.accept{background:#ff865a;color:#20130d}
 .choices button::after{border:none}
 </style>
