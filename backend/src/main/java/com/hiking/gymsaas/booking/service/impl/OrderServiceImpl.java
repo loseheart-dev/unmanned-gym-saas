@@ -260,6 +260,9 @@ public class OrderServiceImpl implements OrderService {
     private void provisionLocalEntry(BookingOrder order) {
         if (!dev.enabled() && dev.studioAppId() == null) return;
         for (long device : localEntry.entrances(order, dev.studioAppId(), dev.enabled())) {
+            // 支付可能早于离店后的定时同步。先消费同一模拟凭证的离店目标，避免新窗口被永久跳过。
+            var previous = localEntry.pendingVisitSync(order,device);
+            if (previous != null) targets.confirmMock(previous);
             localEntry.ensureCredential(order, device);
             if (localEntry.addWindow(order, device) == 1) {
                 localEntry.activate(order, device);

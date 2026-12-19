@@ -25,7 +25,7 @@ public interface CancellationMapper {
         INSERT INTO credential_window(merchant_id,store_id,user_id,credential_id,generation,valid_from,valid_to,basis_order_ids)
         WITH parts AS (
           SELECT c.merchant_id,c.store_id,c.user_id,c.id credential_id,c.generation,o.id order_id,
-                 GREATEST(o.start_at,w.valid_from) lo,LEAST(o.end_at,w.valid_to) hi
+                 GREATEST(o.start_at-INTERVAL '5 minutes',w.valid_from) lo,LEAST(o.end_at,w.valid_to) hi
           FROM access_credential c JOIN credential_window w ON w.credential_id=c.id AND w.generation=c.generation-1
           JOIN booking_order o ON o.user_id=c.user_id AND o.store_id=c.store_id AND o.merchant_id=c.merchant_id
            AND w.basis_order_ids @> jsonb_build_array(CAST(o.id AS TEXT))

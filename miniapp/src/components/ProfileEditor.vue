@@ -152,7 +152,7 @@ function updateName(e) { name.value = e.detail.value }
           <view class="mask"/>
         </view>
         <slider aria-label="缩放头像" :min="100" :max="300" :value="zoom*100" :disabled="busy" :block-size="20"
-          activeColor="#ff794e" backgroundColor="#45454b" @changing="resize" @change="resize"/>
+          activeColor="#ff865a" backgroundColor="#45454b" @changing="resize" @change="resize"/>
         <view v-if="error" class="problem">{{error}}</view>
         <view class="actions">
           <button class="action" :disabled="busy" @tap="clearCrop">取消</button>
@@ -168,7 +168,7 @@ function updateName(e) { name.value = e.detail.value }
         <view class="portrait">
           <image v-if="avatar" class="avatar" :src="avatar" mode="aspectFill"/>
           <text v-else>{{initial}}</text>
-          <view class="camera" aria-hidden="true"><uni-icons type="camera-filled" :size="16" color="#201009"/></view>
+          <view class="camera" aria-hidden="true"><uni-icons type="camera-filled" :size="16" color="#20130d"/></view>
           <!-- #ifdef MP-WEIXIN -->
           <button class="avatar-button" aria-label="更换头像" open-type="chooseAvatar" :disabled="busy" @chooseavatar="wechatAvatar"/>
           <!-- #endif -->
@@ -199,24 +199,24 @@ function updateName(e) { name.value = e.detail.value }
 <style scoped>
 .shade,.scrim{position:fixed;inset:0;z-index:100}
 .scrim{background:rgba(0,0,0,.68)}
-.editor{position:absolute;bottom:0;left:0;right:0;z-index:101;box-sizing:border-box;max-height:94vh;overflow:auto;margin:auto;max-width:560px;padding:42rpx 36rpx calc(38rpx + env(safe-area-inset-bottom));background:#1b1b1f;color:#fafafa;border-radius:36rpx 36rpx 0 0;border-top:1px solid #36363a}
-.heading{font-size:38rpx;font-weight:600}
-.portrait,.frame{margin:30rpx auto;position:relative}
-.portrait{width:156rpx;height:156rpx;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#31221c;font-size:60rpx;color:#ff794e}
+.editor{position:absolute;bottom:0;left:0;right:0;z-index:101;box-sizing:border-box;max-height:94vh;overflow:auto;margin:auto;max-width:560px;padding:21px 18px calc(19px + env(safe-area-inset-bottom));background:#202024;color:#fafafa;border-radius:18px 18px 0 0;border-top:1px solid #36363a}
+.heading{font-size:19px;font-weight:600}
+.portrait,.frame{margin:15px auto;position:relative}
+.portrait{width:78px;height:78px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#31221c;font-size:30px;color:#ff865a}
 .avatar,.mask{width:100%;height:100%}
 .avatar{border-radius:50%}
-.camera{position:absolute;right:0;bottom:0;display:flex;align-items:center;justify-content:center;width:46rpx;height:46rpx;border-radius:50%;background:#ff794e;border:4rpx solid #1b1b1f;line-height:1}
+.camera{position:absolute;right:0;bottom:0;display:flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;background:#ff865a;border:2px solid #202024;line-height:1}
 .avatar-button{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;background:transparent;border-radius:0}
 .avatar-button::after,.action::after{border:none}
 .frame{overflow:hidden;touch-action:none;cursor:move;user-select:none;background:#fff}
 .crop-image,.mask{position:absolute;pointer-events:none}
 .mask{inset:0;border-radius:50%;box-shadow:0 0 0 500px rgba(0,0,0,.54)}
 .export{position:fixed;left:-500px;top:0;width:320px;height:320px;pointer-events:none}
-.actions,.field{display:flex;align-items:center;gap:18rpx}
-.actions{margin-top:38rpx}
-.action{flex:1;padding:0;margin:0;background:#2c2c31;color:#fafafa;border:0;border-radius:20rpx;font-size:30rpx;font-weight:550;line-height:92rpx;min-height:92rpx}
-.editor .primary{background:#ff794e;color:#201009}
-.field{margin-top:32rpx;padding:18rpx 0;border-bottom:1px solid #38383b;font-size:29rpx}
-.nickname{border:0;flex:1;min-width:0;text-align:right;background:transparent;color:#fafafa;font-size:29rpx;min-height:66rpx;line-height:normal;margin:0;padding:0;font-weight:400}
-.problem{margin-top:22rpx;font-size:26rpx;color:#ff906f}
+.actions,.field{display:flex;align-items:center;gap:9px}
+.actions{margin-top:19px}
+.action{flex:1;padding:0;margin:0;background:#2c2c31;color:#fafafa;border:0;border-radius:10px;font-size:15px;font-weight:550;line-height:46px;min-height:46px}
+.editor .primary{background:#ff865a;color:#20130d}
+.field{margin-top:16px;padding:9px 0;border-bottom:1px solid #38383b;font-size:14px}
+.nickname{border:0;flex:1;min-width:0;text-align:right;background:transparent;color:#fafafa;font-size:14px;min-height:33px;line-height:normal;margin:0;padding:0;font-weight:400}
+.problem{margin-top:11px;font-size:13px;color:#ff906f}
 </style>

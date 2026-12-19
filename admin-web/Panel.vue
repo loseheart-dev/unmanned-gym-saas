@@ -1,9 +1,9 @@
 <script setup>
-import {computed,ref,inject,onMounted,nextTick} from 'vue'
-import {Clock3, Users, MapPin, CircleCheck, RefreshCw, Search, Plus, Wallet, Activity, Store, ListChecks} from '@lucide/vue'
+import {computed,ref,inject,onMounted,onBeforeUnmount,nextTick} from 'vue'
+import {CircleCheck, RefreshCw, Search, Wallet, Activity, Store, ListChecks} from '@lucide/vue'
 import {ElMessage} from 'element-plus'
 import routes from './routes.json'
-import {call,route,uid} from './api'
+import {call,route,uid,readPanel} from './api'
 import DailyReport from './DailyReport.vue'
 import {columnsFor} from './columns.js'
 import {label,show} from './labels'
@@ -14,12 +14,15 @@ import Actions from './Actions.vue'
 import Permissions from './Permissions.vue'
 import {changes} from './permissions.js'
 import {drawerTitle,applicable,caption} from './detail.js'
+import StoreDevices from './StoreDevices.vue'
+import {batteryDevices,lowBattery,uploadPhoto} from './storeDevices.js'
 import Details from './Details.vue'
 const metrics={todayNetReceiptCent:Wallet,confirmedInStoreCount:Activity,storeCount:Store,openReviewCount:ListChecks}
 const reviewing=ref(false),backButton=ref()
-const {allowed,stores,refreshStores,user,studioEnabled}=inject('ctx')
+const {allowed,stores,refreshStores,user,studioEnabled,viewDevices}=inject('ctx')
 const props=defineProps({op:Object,ids:{type:Object,default:()=>({})}})
 const op=props.op,p=op.p
+const inventory=p==='devices'||p==='stores'
 const chinaDate=(days=0)=>new Date(Date.now()+28800000-days*86400000).toISOString().slice(0,10)
 const query=ref({date:chinaDate(),startDate:chinaDate(6),endDate:chinaDate(),page:1,pageSize:20,...props.ids})
 const filters=op.params.filter(f=>f.in==='query'&&!['page','pageSize'].includes(f.name)||f.in==='path'&&!props.ids[f.name])
@@ -79,34 +82,69 @@ function missing(fields,obj){
  return fields.find(f=>f.r&& !f.type?.includes('null') && (obj[f.name]==null||obj[f.name]===''))
 }
 let sequence=0
+onBeforeUnmount(()=>{sequence++})
+function filterInventory(changes){
+ if(changes)Object.assign(query.value,changes)
+ load(!!changes)
+}
+async function loadInventory(run){
+ const q={...query.value}
+ if(user.value.demo){
+  const {data}=await call(op,q)
+  const items=data.items.filter(r=>(!q.deviceType||q.deviceType===r.deviceType)&&
+   (!q.onlineStatus||q.onlineStatus===r.onlineStatus)&&(!q.low||lowBattery(r)))
+  return {data:{items,total:items.length}}
+ }
+ const items=await batteryDevices(q,()=>run===sequence)
+ return {data:{total:items.length,items:items.slice((q.page-1)*q.pageSize,q.page*q.pageSize)}}
+}
+const updating=ref(false),loadingTrend=ref(false),loadingTasks=ref(false),loadingHeat=ref(false)
+async function loadWidget(run,path,params,target,failure,busy,items=true){
+ const source=route(path)
+ if(!allowed(source))return
+ failure.value=''
+ busy.value=true
+ target.value=items?[]:null
+ function apply(res){
+  if(run!==sequence)return
+  target.value=items?res.data?.items||[]:res.data
+  busy.value=false
+ }
+ try{apply(await readPanel(source,params,apply))}
+ catch(e){
+  if(run===sequence){failure.value=e.message;target.value=items?[]:null}
+ }finally{if(run===sequence)busy.value=false}
+}
 async function load(reset=false){
  const run=++sequence
  if(reset)query.value.page=1
  const miss=missing(filters,query.value)
+ updating.value=false
  if(miss){error.value='请选择或填写'+label(miss.name);result.value=null;loading.value=false;return}
- loading.value=true;error.value='';trendError.value=''
- try{
- const res=await call(op,query.value)
- if(run!==sequence)return
- result.value=res
+ loading.value=true;error.value=''
+ // 概览模块互不依赖，局部故障或慢报表不阻塞主指标。
+ const main=inventory&&(query.value.low||user.value.demo)?loadInventory(run):readPanel(op,query.value,saved=>{
+  if(run!==sequence)return
+  result.value=saved;loading.value=false;updating.value=true
+ })
  if(p==='dashboard'){
- const storeId=query.value.storeId
- const read=(path,params)=>allowed(route(path))?call(route(path),params):null
- const [a,b,c]=await Promise.allSettled([
-   read('reports/trends',{storeId,startDate:chinaDate(6),endDate:chinaDate()}),
-   read('review-tasks',{page:1,pageSize:5,status:'OPEN'}),
-   read('reports/occupancy',{storeId,date:chinaDate(),page:1,pageSize:6})
- ])
- if(run!==sequence)return
- trend.value=a.value?.data?.items||[]
- pending.value=b.value?.data?.items||[]
- occupancy.value=c.value?.data
- trendError.value=a.reason?.message||''
- taskError.value=b.reason?.message||''
- heatError.value=c.reason?.message||''
+  const {storeId}=query.value
+  loadWidget(run,'reports/trends',{storeId,startDate:chinaDate(6),endDate:chinaDate()},trend,trendError,loadingTrend)
+  loadWidget(run,'review-tasks',{page:1,pageSize:5,status:'OPEN'},pending,taskError,loadingTasks)
+  loadWidget(run,'reports/occupancy',{storeId,date:chinaDate(),page:1,pageSize:6},occupancy,heatError,loadingHeat,false)
  }
+ try{
+  const res=await main
+  if(run!==sequence)return
+  result.value=res
+  if(p==='stores'){
+   // 完整的无筛选结果可直接更新全店计数，筛选和分页结果不能代替全店快照。
+   const {items,total}=res.data
+   const complete=!query.value.status&&query.value.page===1&&items.length===Number(total)
+   refreshStores(complete?items:undefined)
+  }
  }catch(e){if(run===sequence){error.value=e.message;result.value=null}}
- finally{if(run===sequence)loading.value=false}
+ finally{if(run===sequence){loading.value=false;updating.value=false}}
 }
 onMounted(()=>{if(!missing(filters,query.value))load()})
 function open(o,ids=props.ids,row){
@@ -126,6 +164,11 @@ function inspect(row){
 }
 function start(o,row=record.value,ids=props.ids){
  if(o.m==='get'){open(o,ids);return}
+ if(o.p==='stores/{storeId}/images'){
+  const patch=route('stores/{storeId}','patch')
+  if(!allowed(o)||!allowed(patch))return
+  o={...patch,photoOnly:true,title:row.images?.length?'更换封面':'上传照片',fields:patch.fields.filter(f=>['images','reason'].includes(f.name))}
+ }
  if(o.p==='devices'&&o.m==='post'&&!studioEnabled.value){
   o={...o,fields:o.fields.map(f=>f.name==='provider'?{...f,e:['EZVIZ']}:f)}
  }
@@ -150,11 +193,20 @@ function start(o,row=record.value,ids=props.ids){
  draftGrants.value=init.permissions||[]
  values.value=init;dialog.value=true
 }
+function summaryValue(k,x){
+ if(x instanceof File)return x.name
+ if(k==='storeId')return storeName(x)
+ if(k==='images'&&x.length){
+  const cover=x[0] instanceof File?x[0].name:'照片 '+(record.value.images.indexOf(x[0])+1)
+  return show(k,x)+' · 封面 '+cover
+ }
+ return show(k,x)
+}
 const summary=computed(()=>{
  const editing=p==='staff/{staffId}'
  const entries=Object.entries({...(editing?{username:record.value.username}:context.value),...values.value})
   .filter(([k,x])=>!/password/i.test(k)&&x!=null&&x!==''&&!(accessEdit.value&&k==='permissions'))
-  .map(([k,x])=>[label(k),x instanceof File?x.name:k==='storeId'?storeName(x):show(k,x)])
+  .map(([k,x])=>[label(k),summaryValue(k,x)])
  if(accessEdit.value){
   const {added,removed}=difference.value
   if(editing&&record.value.role!==values.value.role){
@@ -171,6 +223,10 @@ const summary=computed(()=>{
 async function submit(){
  if(saving.value)return
  const o=action.value,v=values.value
+ if(o.photoOnly&&JSON.stringify(v.images)===JSON.stringify(record.value.images||[])){
+  problem.value=v.images.length?'请先选择新封面或调整照片':'请先选择照片'
+  return
+ }
  const miss=missing(o.fields,v)
  if(miss){problem.value='请填写'+label(miss.name);return}
  problem.value=''
@@ -187,18 +243,28 @@ async function submit(){
  }
  saving.value=true
  try{
- const fingerprint=JSON.stringify(v,(_,x)=>x instanceof File?[x.name,x.size,x.lastModified]:x)
+ const data={...context.value,...v}
+ const photoIndex=v.images?.findIndex(image=>image instanceof File)??-1
+ if(photoIndex>=0){
+  data.images=v.images.filter(image=>!(image instanceof File))
+  if(o.m==='patch')data.images.splice(photoIndex,0,await uploadPhoto(data.storeId,v.images[photoIndex]))
+ }
+ const fingerprint=JSON.stringify(data,(_,x)=>x instanceof File?[x.name,x.size,x.lastModified]:x)
  if(previous&&previous!==fingerprint)key=uid()
  previous=fingerprint
- const res=await call(o,{...context.value,...v},key,tag)
- if(o.p==='stores/{storeId}/images'&&res.data?.objectKey){
-   const patch=route('stores/{storeId}','patch')
-   if(allowed(patch)){
-     start(patch)
-     values.value.images.push(res.data.objectKey)
-     ElMessage.success('照片已加入，保存资料后展示')
-     return
-   }
+ let res=await call(o,data,key,tag)
+ // 上传需要门店编号。创建成功后只补交封面，失败时不允许重复创建。
+ if(o.p==='stores'&&o.m==='post'&&photoIndex>=0){
+  try{
+   const storeId=res.data.id
+   const image=await uploadPhoto(storeId,v.images[photoIndex])
+   res=await call(route('stores/{storeId}','patch'),{storeId,images:[image],reason:v.reason},uid(),res.etag)
+  }catch(e){
+   dialog.value=false
+   ElMessage.warning('门店已创建，封面未保存。请在门店详情重试。'+e.message)
+   await load(true)
+   return
+  }
  }
  dialog.value=false
  if(o.p.endsWith('/rule-preview'))preview.value={...v,previewHash:res.data.previewHash}
@@ -206,7 +272,7 @@ async function submit(){
  if(o.p==='me/password'||self.value){location.reload();return}
  ElMessage.success(res.accepted?'已受理，请查询最终状态':'提交成功')
  if(res.data&&Object.keys(res.data).length)receipt.value=base==='devices'&&record.value?.provider?{provider:record.value.provider,...res.data}:res.data
- if(base==='stores')refreshStores()
+ if(base==='stores'&&p!=='stores')refreshStores()
  if(o.m==='delete'){result.value=null;return}
  await load()
  }catch(e){if(e instanceof Error)problem.value=e.message}
@@ -214,11 +280,14 @@ async function submit(){
 }
 </script>
 <template>
-<section class="screen" v-loading="loading">
+<section class="screen" v-loading="loading" :aria-busy="loading||updating">
 <p class="muted" v-if="['reports/trends','payments','settlements','settlement-revisions'].includes(p)">模拟交易金额，含免扣款和模拟余额，不计入真实收款。</p>
-<form v-if="!isDetails" class="bar filters" :class="{compact:p==='dashboard'}" @submit.prevent="load(true)">
+<StoreDevices v-if="inventory" :query="query" :resource="p" :rows="rows" :busy="loading||updating" @filter="filterInventory" @inspect="inspect">
+ <Actions :links="links" @start="start"/>
+</StoreDevices>
+<form v-else-if="!isDetails" class="bar filters" :class="{compact:p==='dashboard'}" @submit.prevent="load(true)">
 <Field v-for="f in filters" :key="f.name" :f="f" :resource="p" :stores="stores" v-model="query[f.name]"/>
-<el-button native-type="submit" :disabled="loading"><component :is="filters.length?Search:RefreshCw" :size="15"/>{{filters.length?'查询':'刷新'}}</el-button>
+<el-button native-type="submit" :disabled="loading" :loading="updating"><component :is="filters.length?Search:RefreshCw" :size="15"/>{{filters.length?'查询':'刷新'}}</el-button>
 <el-button v-if="p==='staff'" @click="roleCatalog=true">角色权限</el-button>
 <Actions :links="links" @start="start"/>
 </form>
@@ -229,38 +298,27 @@ async function submit(){
 <p class="muted updated"><span v-if="record.unknownOccupancyStoreCount">人数未知门店 {{record.unknownOccupancyStoreCount}}　·　</span>更新于 {{show('asOf',record.asOf)}}</p>
 <section v-if="allowed(route('review-tasks'))" class="inbox">
 <h2>待处理异常 <small>全部门店</small><a href="#review-tasks">异常中心</a></h2>
-<p v-if="taskError" role="alert">{{taskError}}</p>
+<p v-if="loadingTasks" role="status" class="muted">正在加载待办…</p>
+<p v-else-if="taskError" role="alert">{{taskError}}</p>
 <button class="task" v-for="r in pending" :key="r.id" @click="inspectTask(r)">
 <strong>{{show('category',r.category)}}</strong><span>{{storeName(r.storeId)}}</span>
 <span>{{taskNote(r)}}</span><time>{{show('createdAt',r.createdAt)}}</time></button>
-<p v-if="!taskError&&!pending.length" class="muted caught-up"><CircleCheck :size="16"/>暂无待办</p>
+<p v-if="!loadingTasks&&!taskError&&!pending.length" class="muted caught-up"><CircleCheck :size="16"/>暂无待办</p>
 </section>
-<p v-if="heatError" role="alert">在场统计加载失败 · {{heatError}}</p>
+<p v-if="loadingHeat" role="status" class="muted">正在加载在场统计…</p>
+<p v-else-if="heatError" role="alert">在场统计加载失败 · {{heatError}}</p>
 <Heatmap v-else-if="occupancy" :report="occupancy"/>
 <a v-if="occupancy?.total>occupancy?.items.length" href="#reports/occupancy">查看所有门店</a>
 <section v-if="allowed(route('reports/trends'))" class="income"><h2>近 7 天模拟净额</h2>
-<p v-if="trendError" role="alert">{{trendError}}</p><div class="chart" :class="{zero:!trend.some(x=>x.netReceiptCent)}" v-else-if="trend.length"><div v-for="x in trend" :key="x.date"><small>{{show('netReceiptCent',x.netReceiptCent)}}</small><i :style="{height:Math.abs(x.netReceiptCent||0)/max*145+2+'px',background:x.netReceiptCent<0?'#d56858':''}"/>{{x.date.slice(5)}}</div></div>
+<p v-if="loadingTrend" role="status" class="muted">正在加载趋势…</p>
+<p v-else-if="trendError" role="alert">{{trendError}}</p><div class="chart" :class="{zero:!trend.some(x=>x.netReceiptCent)}" v-else-if="trend.length"><div v-for="x in trend" :key="x.date"><small>{{show('netReceiptCent',x.netReceiptCent)}}</small><i :style="{height:Math.abs(x.netReceiptCent||0)/max*145+2+'px',background:x.netReceiptCent<0?'#d56858':''}"/>{{x.date.slice(5)}}</div></div>
 <el-empty v-else description="暂无趋势数据"/></section>
 
 </template>
 <DailyReport v-else-if="p==='reports/daily'" :record="record"/>
 <template v-else-if="rows">
 <Heatmap v-if="p==='reports/occupancy'" :report="record"/>
-<div v-else-if="['stores','devices'].includes(p)&&rows.length" class="inventory">
-<button v-for="r in rows" :key="r.id" @click="inspect(r)">
-<strong>{{r.name}}<small v-if="r.batteryPercent!=null&&r.batteryPercent<=20" class="battery-alert">电量 {{show('batteryPercent',r.batteryPercent)}}</small></strong>
-<template v-if="p==='stores'">
-<span class="address"><MapPin :size="14"/>{{r.address}}</span>
-<span class="store-meta"><Clock3 :size="14"/>{{r.is24h?'全天营业':(r.openTime?.slice(0,5)||'—')+' – '+(r.closeTime?.slice(0,5)||'—')}} <Users :size="14"/>{{r.capacity??'—'}} 人</span>
-<span class="card-foot"><span class="state" :class="{online:r.status==='OPEN'&&!r.admissionPaused}">{{r.admissionPaused?'暂停入场':r.status==='OPEN'?'营业中':show('status',r.status)}}</span>
-<span v-if="r.slotPriceCent!=null">{{show('slotPriceCent',r.slotPriceCent)}} <small> / 时段</small></span></span>
-</template>
-<template v-else>
-<span class="address">{{storeName(r.storeId)}} · {{show('deviceType',r.deviceType)}} · {{show('provider',r.provider)}}</span>
-<span class="card-foot"><span class="state" :class="{online:r.onlineStatus==='ONLINE'}">{{show('onlineStatus',r.onlineStatus)}}</span><small>上报于 {{show('observedAt',r.observedAt)}}</small></span>
-</template>
-</button></div>
-<el-table v-else :data="rows" @row-click="inspect" :empty-text="p==='review-tasks'?'暂无符合条件的异常任务':'暂无记录'" highlight-current-row>
+<el-table v-else-if="!inventory" :data="rows" @row-click="inspect" :empty-text="p==='review-tasks'?'暂无符合条件的异常任务':'暂无记录'" highlight-current-row>
 <el-table-column v-for="k in columns" :key="k" :label="k==='evidenceSummary'?'异常情况':label(k)" :min-width="k==='evidenceSummary'?260:/At$/.test(k)?185:k==='date'?122:p.startsWith('reports/')||p==='review-tasks'?106:145" :align="/Cent$|Count$|Rate$/.test(k)?'right':'left'" show-overflow-tooltip><template #default="{row}"><span :class="{signal:k==='status'}">{{cellValue(k,row)}}</span></template></el-table-column>
 <el-table-column fixed="right" label="操作" width="86"><template #default><button>详情</button></template></el-table-column>
 </el-table>
@@ -269,7 +327,9 @@ async function submit(){
 <Details v-else :record="record" :resource="p">
  <div v-if="isDetails" class="bar detail-actions">
   <el-button v-if="p==='devices/{deviceId}'&&record.provider==='EZVIZ'&&record.providerAccountRef&&allowed(integration)" @click="open(integration,{accountRef:record.providerAccountRef})">接入状态</el-button>
-  <Actions compact :links="links" @start="start"/>
+  <el-button v-if="p==='stores/{storeId}'&&allowed(route('devices'))" @click="viewDevices(record.id)">查看设备</el-button>
+  <el-button v-if="p==='stores/{storeId}'&&allowed(route('stores/{storeId}/images','post'))&&allowed(route('stores/{storeId}','patch'))" @click="start(route('stores/{storeId}/images','post'))">{{record.images?.length?'更换封面':'上传照片'}}</el-button>
+  <Actions compact :links="links.filter(o=>o.p!=='stores/{storeId}/images')" @start="start"/>
   <template v-if="p==='review-tasks/{taskId}'">
    <Handoff :task="record" @changed="load()"/>
    <el-button v-if="record.orderId&&allowed(route('orders/{orderId}'))" @click="open(route('orders/{orderId}'),{orderId:record.orderId})">关联订单</el-button>
@@ -310,7 +370,7 @@ async function submit(){
      </el-radio-group>
     </div>
     <Permissions v-else-if="f.name==='permissions'" editable :role="values.role" v-model="values.permissions"/>
-    <Field v-else :f="f" :resource="p" :stores="stores" v-model="values[f.name]"/>
+    <Field v-else :f="f" :store-id="context.storeId" :resource="p" :stores="stores" v-model="values[f.name]"/>
    </template>
   </div>
   <template v-if="reviewing">

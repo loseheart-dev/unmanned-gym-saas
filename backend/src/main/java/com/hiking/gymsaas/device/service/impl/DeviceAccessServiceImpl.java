@@ -77,6 +77,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                 if ("RESERVED".equals(order.getStatus()) && store.getMerchantId().equals(order.getMerchantId())
                         && DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())
                         && admissionAllowed(order, store, merchant)
+                        && mapper.entryRestriction(user,store.getId(),order.getId(),store.getCapacity())==null
                         && mapper.activeGrant(store.getId(),user,order.getId(),device.getId(),now) != null) {
                     orderId = order.getId().toString();
                     break;
@@ -122,7 +123,8 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     }
                     mapper.lockCustomer(userId);
                     Integer capacity=mapper.lockOpenStore(probe.getStoreId());
-                    if (capacity==null || mapper.otherActiveStore(userId,probe.getStoreId())!=null ||
+                    if (capacity==null || mapper.entryRestriction(userId,probe.getStoreId(),id,capacity)!=null ||
+                            mapper.otherActiveStore(userId,probe.getStoreId())!=null ||
                             mapper.otherPendingEntry(userId,probe.getStoreId())!=null ||
                             mapper.occupancy(probe.getStoreId()).size()+mapper.pendingOpen(probe.getStoreId(),id).size()>=capacity) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -175,12 +177,13 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     operation.setStatus("PENDING");
                     operation.setAttempts(0L);
                     operation.setAcceptedAt(now);
-                    operation.setCredentialId(grant.getId());
-                    operation.setGeneration(grant.getGeneration());
+                    operation.setCredentialId(grant.id());
+                    operation.setGeneration(grant.generation());
                     operation.setNextAttemptAt(now);
-                    operation.setRequestSummary(json.valueToTree(Map.of(
-                            "provider", device.getProvider(), "mockScenario", device.getMockScenario(),
-                            "startVisitOnSuccess", auto)));
+                    var summary = json.createObjectNode().put("provider", device.getProvider())
+                            .put("mockScenario",device.getMockScenario()).put("startVisitOnSuccess",auto);
+                    if (grant.passId()!=null) summary.put("passId",grant.passId());
+                    operation.setRequestSummary(summary);
                     try {
                         operations.insert(operation);
                     } catch (DuplicateKeyException ex) {
@@ -251,20 +254,30 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     device == null ? "MOCK" : device.getProvider()));
         }
 
-        boolean admissionAllowed = admissionAllowed(order, store, merchant);
-        boolean canRequestOpen = "RESERVED".equals(order.getStatus()) && admissionAllowed
-                && DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())
-                && mapper.activeGrant(order.getStoreId(),userId,id,null,now)!=null;
         String reason = null;
         if (!"RESERVED".equals(order.getStatus())) reason = "ORDER_NOT_ACTIVE";
         else if (store == null || !"OPEN".equals(store.getStatus())) reason = "STORE_CLOSED";
         else if (Boolean.TRUE.equals(store.getAdmissionPaused())) reason = "ADMISSION_PAUSED";
         else if (merchant == null || !"ACTIVE".equals(merchant.getStatus())) reason = "MERCHANT_DISABLED";
         else if (Boolean.TRUE.equals(mapper.blockedCustomer(order.getMerchantId(), userId))) reason = "MERCHANT_BLOCKED";
-        else if (!DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())) reason = "OUTSIDE_ACCESS_WINDOW";
+        else if (!now.isBefore(order.getEndAt())) reason = "OUTSIDE_ACCESS_WINDOW";
+        else {
+            var grants = mapper.grants(order.getStoreId(),userId,id,null,now);
+            if (grants.isEmpty()) reason = "ACCESS_UNAVAILABLE";
+            else if (grants.getFirst().reason()!=null) {
+                // A waiting or not-yet-open entrance takes precedence over a different, revoked lock.
+                var reasons=grants.stream().map(AccessMapper.Grant::reason).toList();
+                if (reasons.contains("OUTSIDE_ACCESS_WINDOW") || (reasons.contains("ACCESS_PENDING")
+                        && !DeviceRules.openWindow(now,order.getStartAt(),order.getEndAt()))) reason="OUTSIDE_ACCESS_WINDOW";
+                else if (reasons.contains("ACCESS_PENDING")) reason="ACCESS_PENDING";
+                else reason=grants.getFirst().reason();
+            }
+        }
+        if (reason==null) reason=mapper.entryRestriction(userId,order.getStoreId(),id,store.getCapacity());
         return new AccessViews.OrderAccess(order.getId().toString(), at(authorizedEnd), credentials,
-                canRequestOpen && reason == null, reason, canRequestOpen && reason == null
-                        && gateway.orElse(null) instanceof StudioGateway studio && studio.hasPassword(id,userId));
+                reason==null, reason, reason==null && gateway.orElse(null) instanceof StudioGateway studio
+                        && studio.hasPassword(id,userId), at(order.getStartAt().minusMinutes(DeviceRules.EARLY_OPEN_MINUTES)),
+                store==null ? null : store.getServicePhone(), "ADMISSION_PAUSED".equals(reason) ? store.getPauseReason() : null);
     }
 
     // ---------- 内部 ----------
@@ -301,7 +314,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
         boolean admissionAllowed = order != null && store != null
                 && admissionAllowed(order, store, mapper.merchant(order.getMerchantId()));
         boolean canConfirm = !operation.requestedAutoEntry() && operation.getEntryVisitGuard()==null && order != null && device!=null
-                && mapper.activeGrant(order.getStoreId(),order.getUserId(),order.getId(),device.getId(),now)!=null
+                && mapper.validReceipt(operation,now)
                 && DeviceRules.canConfirmEntry(operation.getStatus(), order.getStatus(), operation.getExecutedAt(),
                         order.getStartAt(), order.getEndAt(), admissionAllowed, now);
         boolean retryAllowed = order != null

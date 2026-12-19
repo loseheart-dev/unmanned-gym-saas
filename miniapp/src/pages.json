@@ -8,34 +8,37 @@
     {
       "path": "pages/index",
       "style": {
+        "navigationStyle": "custom",
         "navigationBarTitleText": "",
-        "navigationBarBackgroundColor": "#0a0a0b",
+        "navigationBarBackgroundColor": "#101012",
         "navigationBarTextStyle": "white",
         "enablePullDownRefresh": true,
         "backgroundTextStyle": "light",
-        "backgroundColor": "#0a0a0b"
+        "backgroundColor": "#101012"
       }
     },
     {
       "path": "pages/details",
       "style": {
+        "navigationStyle": "custom",
         "navigationBarTitleText": "MONO",
-        "navigationBarBackgroundColor": "#0a0a0b",
+        "navigationBarBackgroundColor": "#101012",
         "navigationBarTextStyle": "white",
         "enablePullDownRefresh": true,
         "backgroundTextStyle": "light",
-        "backgroundColor": "#0a0a0b"
+        "backgroundColor": "#101012"
       }
     },
     {
       "path": "pages/support",
       "style": {
+        "navigationStyle": "custom",
         "navigationBarTitleText": "MONO",
-        "navigationBarBackgroundColor": "#0a0a0b",
+        "navigationBarBackgroundColor": "#101012",
         "navigationBarTextStyle": "white",
         "enablePullDownRefresh": true,
         "backgroundTextStyle": "light",
-        "backgroundColor": "#0a0a0b"
+        "backgroundColor": "#101012"
       }
     }
   ]

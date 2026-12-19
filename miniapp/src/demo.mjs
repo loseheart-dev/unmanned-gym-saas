@@ -163,11 +163,11 @@ export function simulate(path,body={},method='GET') {
       return commit(o)
     }
     if(!act) return order
-    if(act==='access') return {authorizedEndAt:order.endAt,credentials:order.status==='RESERVED'?[{
+    if(act==='access') return {orderId:order.id,accessStartsAt:iso(Date.parse(order.startAt)-300000),canRequestOpen:order.status==='RESERVED'&&now>=Date.parse(order.startAt)-300000&&now<Date.parse(order.endAt),authorizedEndAt:order.endAt,credentials:order.status==='RESERVED'?[{
       id:order.id,credentialType:'TEMP_PASSWORD',observedStatus:'ACTIVE',generation:1,observedGeneration:1,
-      windows:[{validFrom:order.startAt,validTo:order.endAt}]
+      windows:[{validFrom:iso(Date.parse(order.startAt)-300000),validTo:order.endAt}]
     }]:[]}
-    if(act==='open-requests') return {id,canConfirmEntry:true,status:'SUCCEEDED'}
+    if(act==='open-requests') return {id,orderId:order.id,action:'OPEN',canConfirmEntry:true,status:'SUCCEEDED',executedAt:time,receivedAt:time}
     function refreshWindow(){
       const v=db.visits.find(x=>x.storeId===order.storeId&&x.status==='IN_STORE')
       if(!v)return
@@ -181,7 +181,7 @@ export function simulate(path,body={},method='GET') {
     const c=db.cards.find(x=>x.id===order.memberCardId)
     const change=n=>{
       c.remainingCount+=n
-      db.ledger.unshift({id,cardId:c.id,countDelta:n,createdAt:time})
+      db.ledger.unshift({id,cardId:c.id,kind:n<0?'DEBIT':'RETURN',countDelta:n,createdAt:time})
     }
     if(act==='cancellation'){
       if(!['RESERVED','PENDING_PAYMENT'].includes(order.status)) fail('该订单无法取消')
@@ -230,7 +230,7 @@ export function simulate(path,body={},method='GET') {
       return commit({visit})
     }
     const base=db.orders.find(o=>o.id===visit.orderId)?.baseAmountCent
-    return {basePricingMode:'FIXED_SLOT',basePaidCent:base,baseUsageCent:base,overtimePriceCent:100,overtimeCapCent:3000,isEstimate:!visit.exitAt,status:visit.exitAt?'SETTLED':'NOT_READY',overtimeMinutes:0,totalDueCent:0,remainingCent:0,overtimeAmountCent:0}
+    return {visitId:visit.id,basePricingMode:'FIXED_SLOT',paidCent:0,basePaidCent:base,baseUsageCent:base,overtimePriceCent:100,overtimeCapCent:3000,isEstimate:!visit.exitAt,status:visit.exitAt?'SETTLED':'NOT_READY',overtimeMinutes:0,totalDueCent:0,remainingCent:0,overtimeAmountCent:0}
   }
   fail('当前功能不可用')
 }

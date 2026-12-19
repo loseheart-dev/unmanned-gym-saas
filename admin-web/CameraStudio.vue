@@ -5,6 +5,7 @@ import {ElMessageBox} from 'element-plus'
 import QRCode from 'qrcode'
 import {Camera,DoorClosed,DoorOpen,Lightbulb,Users,Video,Play} from '@lucide/vue'
 import {studioCall} from './api'
+import {passAction,passReceipt} from './studioPass.js'
 import {useStudioCamera} from './useStudioCamera'
 
 const props=defineProps({stores:Array,tab:String})
@@ -19,9 +20,10 @@ const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-d
 const time=value=>clock.format(new Date(value))
 const status=computed(()=>state.value?.status)
 const online=computed(()=>lock.value?.online??(gates.value.find(g=>g.id===gate.value)?.onlineStatus==='ONLINE'))
-let epoch=0,timer
+let epoch=0,timer,pendingPass
 function reset(){
  ++epoch
+ pendingPass=null
  clearTimeout(timer)
  lock.value=null;terminal.value=false;resultMessage.value='';state.value=null;qr.value='';error.value=''
 }
@@ -60,6 +62,8 @@ async function refresh(version){
    const snapshot=await studioCall(store.value,'devices/'+gate.value)
    if(version!==epoch)return
    lock.value=snapshot
+   const receipt=passReceipt(snapshot.passes,pendingPass)
+   if(receipt){resultMessage.value=receipt;pendingPass=null}
   }
   error.value=''
  }catch(e){if(version===epoch){error.value=e.message;state.value=null;lock.value=null}}
@@ -83,18 +87,25 @@ async function control(event){
 const passes={QUEUED:'待下发',ISSUED:'下发中',ACTIVE:'已下发',REMOVING:'撤销中',REVOKED:'已撤销'}
 const gateName=computed(()=>[props.stores.find(s=>s.id===store.value)?.name,gates.value.find(g=>g.id===gate.value)?.name].join(' · '))
 watch(()=>props.tab,()=>terminal.value=false)
-async function revoke(pass){
- const version=epoch
- if(sending.value)return
+async function changePass(pass){
+ const version=epoch,action=passAction(pass)
+ if(sending.value||!action)return
+ const issue=action==='reissue'
+ sending.value=true
  try{
-  await ElMessageBox.confirm('订单 '+pass.orderNo+' 将无法再使用此门锁扫码或输入密码入场。预约仍然保留，不会自动退款，此操作无法撤回。','撤销通行权限？',{confirmButtonText:'确认撤销',cancelButtonText:'取消',type:'warning'})
+  const message=issue?'将为订单 '+pass.orderNo+' 重新下发此门锁的通行权限。门锁确认后生效，旧密码保持失效。':
+   '订单 '+pass.orderNo+' 将无法再使用此门锁扫码或输入密码入场。预约仍然保留，不会自动退款。'
+  await ElMessageBox.confirm(message,issue?'重新下发通行权限？':'撤销通行权限？',
+   {confirmButtonText:issue?'确认下发':'确认撤销',cancelButtonText:'取消',type:'warning'})
   if(version!==epoch)return
-  sending.value=true
-  await studioCall(store.value,'devices/'+gate.value+'/passes/'+pass.id+'/revoke',{})
-  if(version===epoch){
-   resultMessage.value='已提交撤销，等待门锁回执'
-   setTimeout(()=>{if(version===epoch)resultMessage.value=''},3000)
+  if(!lock.value?.passes?.some(p=>p.id===pass.id&&passAction(p)===action)){
+   resultMessage.value='通行状态已变化，请核对后重试'
+   return
   }
+  const data=await studioCall(store.value,'devices/'+gate.value+'/passes/'+pass.id+'/'+action,{})
+  if(version!==epoch)return
+  pendingPass={action,id:issue?data.passId:pass.id}
+  resultMessage.value=issue?'已提交重新下发，等待门锁回执':'已提交撤销，等待门锁回执'
  }catch(e){if(version===epoch&&e.message)resultMessage.value=e.message}
  finally{sending.value=false}
 }
@@ -170,7 +181,7 @@ onBeforeUnmount(reset)
      <div class="rows grants">
       <div v-for="p in lock.passes" :key="p.id" class="event">
        <div>{{passes[p.state]}} · {{p.orderNo}}<small>{{time(p.validFrom)}} – {{time(p.validTo)}}</small></div>
-       <button v-if="['QUEUED','ISSUED','ACTIVE'].includes(p.state)" :disabled="sending" @click="revoke(p)">撤销通行</button>
+       <button v-if="passAction(p)" :disabled="sending" @click="changePass(p)">{{passAction(p)==='reissue'?'重新下发':'撤销通行'}}</button>
       </div>
      </div>
     </template>

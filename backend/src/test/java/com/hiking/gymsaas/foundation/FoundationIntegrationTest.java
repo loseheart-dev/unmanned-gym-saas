@@ -299,7 +299,7 @@ class FoundationIntegrationTest {
         assertEquals(neverGranted ? "NOT_GRANTED" : shared || unknown ? "ACTIVE" : "REVOKED",
                 jdbc.queryForObject("SELECT observed_status FROM access_credential WHERE id=?",String.class,credential));
         if (shared) {
-            assertEquals(List.of(start,start.plusHours(2)), jdbc.queryForList(
+            assertEquals(List.of(start,start.plusHours(2).minusMinutes(5)), jdbc.queryForList(
                     "SELECT valid_from FROM credential_window WHERE credential_id=? AND generation=2 ORDER BY valid_from",
                     java.time.LocalDateTime.class,credential));
             assertEquals(List.of(start.plusHours(1),start.plusHours(3)),jdbc.queryForList(

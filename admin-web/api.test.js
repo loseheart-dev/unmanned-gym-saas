@@ -186,3 +186,142 @@ test('按状态、真实可退金额和卡权益展示动作',()=>{
  assert.equal(available('device-operations/{operationId}/retry',{retryAllowed:false}),false)
  assert.equal(available('devices/{deviceId}/video/live-authorization',{deviceType:'CAMERA'}),false)
 })
+
+import {passAction,passReceipt} from './studioPass.js'
+test('仅服务端允许的已撤销订单可重新下发，只接受新通行编号的生效回执',()=>{
+ const old={id:'9007199254740992',state:'REVOKED'}
+ assert.equal(passAction(old),undefined)
+ assert.equal(passAction({...old,canReissue:true}),'reissue')
+ assert.equal(passAction({...old,state:'REMOVING',canReissue:true}),undefined)
+ const pending={id:'9007199254740993',action:'reissue'}
+ assert.equal(passReceipt([{...old,state:'ACTIVE'}],pending),'')
+ assert.equal(passReceipt([{id:pending.id,state:'ISSUED'}],pending),'')
+ assert.match(passReceipt([{id:pending.id,state:'ACTIVE'}],pending),/已生效/)
+})
+
+import {groupDevices,lowBattery,imageSource,isOpen,uploadPhoto,batteryDevices} from './storeDevices.js'
+
+test('设备按门店编号分组，同名和扩展类型均保留，电量 0 和 20 都告警',()=>{
+ const stores=[{id:'9',name:'湖畔店'},{id:id,name:'湖畔店'}]
+ const rows=['LIGHT','ACCESS','CAMERA','LOCK','LOCK','SENSOR'].map((deviceType,i)=>({
+  id:String(i),storeId:id,name:'入口',deviceType
+ }))
+ rows.push({id:'6',storeId:9,deviceType:'CAMERA'},{id:'7',storeId:'10',deviceType:'LOCK'})
+ const groups=groupDevices(rows,stores)
+ assert.deepEqual(groups.map(g=>g.id),['9',id,'10'])
+ assert.deepEqual(groups[1].items.map(r=>r.id),['3','4','2','0','1','5'])
+ assert.equal(groups[2].name,'门店 10')
+ assert.deepEqual([0,20,21,null,undefined,-1,''].filter(batteryPercent=>lowBattery({batteryPercent})),[0,20])
+ assert.equal(isOpen({status:'OPEN',admissionPaused:true}),false)
+ assert.equal(isOpen({status:'CLOSED'}),false)
+ assert.equal(imageSource(id,'stores/1/20261217/file 2.png'),'/api/v1/app/stores/'+id+'/images/file%202.png')
+ assert.equal(imageSource(id,'..'),'')
+})
+
+test('低电筛选读取所有匹配页，查询条件保持一致，跨页数据变化时拒绝不完整结果',async t=>{
+ const query={storeId:id,deviceType:'LOCK',onlineStatus:'ONLINE',page:2,pageSize:20}
+ let changed=false
+ t.mock.method(globalThis,'fetch',async url=>{
+  const params=new URL(url,'https://localhost').searchParams
+  for(const field of ['storeId','deviceType','onlineStatus'])assert.equal(params.get(field),query[field])
+  assert.equal(params.get('pageSize'),'100')
+  const page=Number(params.get('page'))
+  const items=Array.from({length:page===1?100:1},(_,i)=>({id:String(100*(page-1)+i),batteryPercent:page===1?21:0}))
+  return Response.json({code:'OK',data:{items,page,total:changed&&page===2?102:101}})
+ })
+ assert.deepEqual(await batteryDevices(query,()=>true),[{id:'100',batteryPercent:0}])
+ changed=true
+ await assert.rejects(batteryDevices(query,()=>true),/不完整/)
+ await assert.rejects(batteryDevices(query,()=>false),/查询条件已变更/)
+})
+
+test('图片上传保护重试键，资料保存重试不重复上传，跨店和换图不复用',async t=>{
+ const requests=[]
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  requests.push({url,key:options.headers['Idempotency-Key']})
+  assert.equal(options.body.get('file').name,'cover.jpg')
+  if(requests.length===1)throw Error('断开')
+  return Response.json({code:'OK',data:{objectKey:'stores/1/'+requests.length+'.jpg'}})
+ })
+ const file=new File(['photo'],'cover.jpg')
+ await assert.rejects(uploadPhoto(id,file),/断开/)
+ assert.equal(await uploadPhoto(id,file),'stores/1/2.jpg')
+ assert.equal(await uploadPhoto(id,file),'stores/1/2.jpg')
+ assert.equal(await uploadPhoto('99',file),'stores/1/3.jpg')
+ assert.equal(await uploadPhoto('99',new File(['second'],'cover.jpg')),'stores/1/4.jpg')
+ assert.equal(requests[0].url,'/api/v1/admin/stores/'+id+'/images')
+ assert.equal(requests[0].key,requests[1].key)
+ assert.equal(new Set(requests.map(r=>r.key)).size,3)
+})
+
+import {storePhoto} from './api.js'
+import {useStorePhotos} from './storeDevices.js'
+import {effectScope,nextTick,ref} from 'vue'
+test('门店照片仅通过同源鉴权请求，拒绝重定向、非图片和旧登录的响应',async t=>{
+ const path=imageSource('101','stores/7/20261217/a.jpg')
+ const requests=[]
+ t.mock.method(globalThis,'fetch',(url,options)=>new Promise(resolve=>requests.push({url,options,resolve})))
+ authenticate('photo-session')
+ for(const other of ['https://example.org'+path,'//example.org'+path,path+'?token=1',path+'/../test.jpg']){
+  await assert.rejects(storePhoto(other),/无效/)
+ }
+ const read=storePhoto(path)
+ assert.equal(requests.length,1)
+ const {url,options,resolve}=requests[0]
+ assert.equal(url,'/api/v1/app/stores/101/images/a.jpg')
+ assert.equal(options.headers.Authorization,'Bearer photo-session')
+ assert.equal(options.mode,'same-origin')
+ assert.equal(options.redirect,'error')
+ assert.equal(options.cache,'no-store')
+ resolve(new Response('html',{headers:{'content-type':'text/html'}}))
+ await assert.rejects(read,/不可用/)
+ const stale=storePhoto(path)
+ authenticate('new-session')
+ requests[1].resolve(new Response('old',{headers:{'content-type':'image/jpeg'}}))
+ await assert.rejects(stale,/登录状态已变更/)
+ const body=storePhoto(path)
+ let complete
+ requests[2].resolve({ok:true,status:200,headers:new Headers({'content-type':'image/jpeg'}),blob:()=>new Promise(done=>{complete=done})})
+ await Promise.resolve()
+ authenticate()
+ complete(new Blob(['old']))
+ await assert.rejects(body,/登录状态已变更/)
+ await assert.rejects(storePhoto(path),/无效/)
+ assert.equal(requests.length,3)
+})
+
+test('门店图片切换时撤销旧 URL，迟到响应不覆盖新店，销毁时释放全部 URL',async t=>{
+ const scope=effectScope(),jobs=[],released=[],created=[]
+ authenticate('test')
+ const original=globalThis.Image
+ globalThis.Image=class {async decode(){if(this.src==='blob:bad')throw Error('bad')}}
+ t.after(()=>{scope.stop();if(original)globalThis.Image=original;else delete globalThis.Image})
+ t.mock.method(URL,'createObjectURL',blob=>{created.push(blob.name);return 'blob:'+blob.name})
+ t.mock.method(URL,'revokeObjectURL',url=>released.push(url))
+ t.mock.method(globalThis,'fetch',(_,options)=>new Promise(resolve=>jobs.push({signal:options.signal,finish:name=>resolve({
+  status:200,ok:true,headers:new Headers({'content-type':'image/jpeg'}),blob:async()=>({name})
+ })})))
+ const id=ref('101')
+ const urls=scope.run(()=>useStorePhotos(()=>[[imageSource(id.value,'a.jpg'),imageSource(id.value,'b.jpg')]]))
+ const turn=()=>new Promise(done=>setImmediate(done))
+ id.value='102'
+ await nextTick()
+ assert.ok(jobs[0].signal.aborted)
+ jobs[1].finish('bad')
+ await turn()
+ jobs[2].finish('new')
+ await turn()
+ jobs[0].finish('old')
+ await turn()
+ assert.equal(urls.value[0],'blob:new')
+ assert.deepEqual(created,['bad','new'])
+ assert.deepEqual(released,['blob:bad'])
+ id.value='103'
+ await nextTick()
+ assert.deepEqual(released,['blob:bad','blob:new'])
+ assert.equal(urls.value[0],null)
+ jobs[3].finish('last')
+ await turn()
+ scope.stop()
+ assert.deepEqual(released,['blob:bad','blob:new','blob:last'])
+})

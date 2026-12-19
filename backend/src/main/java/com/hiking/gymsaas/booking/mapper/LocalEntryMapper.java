@@ -30,9 +30,19 @@ public interface LocalEntryMapper {
         """)
     void ensureCredential(BookingOrder order, long device);
 
+    @Select("""
+        SELECT op.order_id FROM device_operation op JOIN access_credential c ON c.id=op.credential_id
+        WHERE c.merchant_id=#{order.merchantId} AND c.store_id=#{order.storeId} AND c.user_id=#{order.userId}
+          AND c.device_id=#{device} AND c.credential_type='QR' AND op.generation=c.generation
+          AND op.action='SYNC_CREDENTIAL' AND op.status='PENDING' AND op.request_summary->>'source'='VISIT_FINISH'
+          AND op.request_summary->>'provider'='MOCK' AND op.request_summary->>'mockScenario'='SUCCESS'
+        ORDER BY op.id DESC LIMIT 1
+        """)
+    Long pendingVisitSync(BookingOrder order, long device);
+
     @Insert("""
         INSERT INTO credential_window(merchant_id,store_id,user_id,credential_id,generation,valid_from,valid_to,basis_order_ids)
-        SELECT c.merchant_id,c.store_id,c.user_id,c.id,c.generation,o.start_at,o.end_at,jsonb_build_array(CAST(o.id AS TEXT))
+        SELECT c.merchant_id,c.store_id,c.user_id,c.id,c.generation,o.start_at-INTERVAL '5 minutes',o.end_at,jsonb_build_array(CAST(o.id AS TEXT))
         FROM access_credential c JOIN booking_order o ON o.id=#{order.id} AND o.merchant_id=c.merchant_id
           AND o.store_id=c.store_id AND o.user_id=c.user_id
         WHERE c.device_id=#{device} AND c.credential_type='QR' AND c.observed_generation=c.generation
