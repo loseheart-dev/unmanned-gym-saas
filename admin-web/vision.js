@@ -13,7 +13,7 @@ export async function createVision(){
  if(!model){
    model=new Human({
      backend:backend(),
-     modelBasePath:'/camera-models/',cacheSensitivity:0,cacheModels:false,
+     modelBasePath:import.meta.env.BASE_URL+'camera-models/',cacheSensitivity:0,cacheModels:false,
      filter:{enabled:false,return:false},gesture:{enabled:false},
      hand:{enabled:false},object:{enabled:false},
      body:{enabled:true,modelPath:__MONO_BODY_MODEL__,minConfidence:0.4,skipFrames:0},

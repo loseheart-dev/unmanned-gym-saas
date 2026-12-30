@@ -43,7 +43,7 @@ const groups={
 header{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-bottom:8px}
 header time{margin-right:auto;color:var(--ink)}
 .breakdown{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
-table{width:100%;font-size:14px;border-collapse:collapse}th,td{padding:10px 0;text-align:right}th{font-weight:400;color:var(--muted)}th:first-child,td:first-child{text-align:left}
+table{width:100%;white-space:normal;overflow-wrap:anywhere;font-size:14px;border-collapse:collapse}th,td{padding:10px 3px;text-align:right}th{font-weight:400;color:var(--muted)}th:first-child,td:first-child{text-align:left}
 h2{margin:0 0 6px}
 .facts>div{padding:10px 0}
 .kpi-value{font-size:clamp(22px,3.2cqi,34px);overflow-wrap:anywhere}

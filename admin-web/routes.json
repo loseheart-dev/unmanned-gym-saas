@@ -752,6 +752,20 @@
         "children": []
       },
       {
+        "name": "slotMinutes",
+        "type": "integer",
+        "min": 15,
+        "max": 60,
+        "default": 60,
+        "r": true,
+        "children": [],
+        "e": [
+          15,
+          30,
+          60
+        ]
+      },
+      {
         "name": "slotPriceCent",
         "type": "integer",
         "min": 0,
@@ -775,6 +789,69 @@
         "min": 0,
         "max": 9007199254740991,
         "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "entryGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 30,
+        "default": 5,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "exitGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 60,
+        "default": 0,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowPenalty",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "default": 10,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowLimit",
+        "type": "integer",
+        "min": 1,
+        "max": 30,
+        "default": 3,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "inactivityMinutes",
+        "type": "integer",
+        "min": 1,
+        "max": 180,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "quietSeconds",
+        "type": "integer",
+        "min": 1,
+        "max": 3600,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "lightOffDelaySeconds",
+        "type": "integer",
+        "min": 0,
+        "max": 3600,
+        "default": 5,
         "r": true,
         "children": []
       },
@@ -982,7 +1059,7 @@
   {
     "p": "stores/{storeId}/rule-preview",
     "m": "post",
-    "title": "核对营业与计费规则",
+    "title": "营业与计费",
     "access": "权限：ADMIN",
     "params": [
       {
@@ -1013,58 +1090,6 @@
       }
     ],
     "fields": [
-      {
-        "name": "name",
-        "type": "string",
-        "d": "门店名称",
-        "r": false,
-        "children": []
-      },
-      {
-        "name": "address",
-        "type": "string",
-        "d": "地址",
-        "r": false,
-        "children": []
-      },
-      {
-        "name": "latitude",
-        "type": [
-          "string",
-          "null"
-        ],
-        "d": "十进制定点坐标字符串，最多7位小数",
-        "r": false,
-        "children": []
-      },
-      {
-        "name": "longitude",
-        "type": [
-          "string",
-          "null"
-        ],
-        "d": "十进制定点坐标字符串，最多7位小数",
-        "r": false,
-        "children": []
-      },
-      {
-        "name": "description",
-        "type": [
-          "string",
-          "null"
-        ],
-        "d": "器械文字说明",
-        "r": false,
-        "children": []
-      },
-      {
-        "name": "images",
-        "type": "array",
-        "d": "本系统上传后登记的公开图片对象键或白名单地址",
-        "r": false,
-        "item": "string",
-        "children": []
-      },
       {
         "name": "openTime",
         "type": "string",
@@ -1103,6 +1128,20 @@
         "children": []
       },
       {
+        "name": "slotMinutes",
+        "type": "integer",
+        "min": 15,
+        "max": 60,
+        "default": 60,
+        "r": true,
+        "children": [],
+        "e": [
+          15,
+          30,
+          60
+        ]
+      },
+      {
         "name": "slotPriceCent",
         "type": "integer",
         "min": 0,
@@ -1126,6 +1165,69 @@
         "min": 0,
         "max": 9007199254740991,
         "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "entryGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 30,
+        "default": 5,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "exitGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 60,
+        "default": 0,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowPenalty",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "default": 10,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowLimit",
+        "type": "integer",
+        "min": 1,
+        "max": 30,
+        "default": 3,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "inactivityMinutes",
+        "type": "integer",
+        "min": 1,
+        "max": 180,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "quietSeconds",
+        "type": "integer",
+        "min": 1,
+        "max": 3600,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "lightOffDelaySeconds",
+        "type": "integer",
+        "min": 0,
+        "max": 3600,
+        "default": 5,
         "r": true,
         "children": []
       },
@@ -1220,6 +1322,20 @@
         "children": []
       },
       {
+        "name": "slotMinutes",
+        "type": "integer",
+        "min": 15,
+        "max": 60,
+        "default": 60,
+        "r": true,
+        "children": [],
+        "e": [
+          15,
+          30,
+          60
+        ]
+      },
+      {
         "name": "slotPriceCent",
         "type": "integer",
         "min": 0,
@@ -1243,6 +1359,69 @@
         "min": 0,
         "max": 9007199254740991,
         "d": "非负金额，单位为分；对应字段名以 Cent 结尾。",
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "entryGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 30,
+        "default": 5,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "exitGraceMinutes",
+        "type": "integer",
+        "min": 0,
+        "max": 60,
+        "default": 0,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowPenalty",
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "default": 10,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "noShowLimit",
+        "type": "integer",
+        "min": 1,
+        "max": 30,
+        "default": 3,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "inactivityMinutes",
+        "type": "integer",
+        "min": 1,
+        "max": 180,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "quietSeconds",
+        "type": "integer",
+        "min": 1,
+        "max": 3600,
+        "default": 15,
+        "r": true,
+        "children": []
+      },
+      {
+        "name": "lightOffDelaySeconds",
+        "type": "integer",
+        "min": 0,
+        "max": 3600,
+        "default": 5,
         "r": true,
         "children": []
       },

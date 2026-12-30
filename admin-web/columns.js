@@ -10,7 +10,7 @@ const lists={
  'reports/traffic':['startAt','endAt','enteredCount','usedMinutes'],
  'audit-events':['occurredAt','eventType','targetType','targetId','actorType','adminId'],
  'review-tasks':['category','storeId','evidenceSummary','status','createdAt'],
- customers:['nickname','phoneMasked','creditScore','outstandingCent','blocked','bookingRestrictedUntil','inStoreVisitId'],
+ customers:['nickname','phoneMasked','totalSpendCent','creditScore','outstandingCent','blocked','bookingRestrictedUntil','inStoreVisitId'],
  'card-products':['name','cardType','priceCent','totalCount','validDays','status'],
  'member-cards':['purchaseNo','userId','cardType','remainingCount','purchaseAmountCent','validTo','status'],
  'member-cards/{cardId}/ledger':['createdAt','kind','countDelta','orderId','reason'],
@@ -37,5 +37,5 @@ export function columnsFor(path,rows){
  if(fields)return fields
  const keys=new Set((rows||[]).flatMap(row=>Object.keys(row)))
  if(!keys.size)return ['id','status','createdAt']
- return [...keys].filter(k=>hasLabel(k)&&!['merchantId','provider'].includes(k)&&!/password/i.test(k)).slice(0,8)
+ return [...keys].filter(k=>hasLabel(k)&&!['merchantId','provider'].includes(k)&&!/password/i.test(k))
 }

@@ -1,4 +1,6 @@
 <script setup>
+import ReferenceNo from './ReferenceNo.vue'
+import RecordTable from './RecordTable.vue'
 import {ref,computed,onMounted} from 'vue'
 import {ElMessage} from 'element-plus'
 import {Download,ShieldCheck} from '@lucide/vue'
@@ -75,28 +77,38 @@ onMounted(load)
 <div class="credit-score" v-if="path==='merchant/credit'"><ShieldCheck :size="42"/><div>商家信用分 <strong>{{score.score}} <small>/ 100</small></strong></div>
 <div>{{({GOOD:'信用良好',FAIR:'需关注',POOR:'需改善'})[score.grade]}}<p class="muted">商家主动取消已确认预约，每单扣 2 分。会员自行取消不扣分。</p></div></div>
 <div class="opbar"><h2>信用变动</h2><el-radio-group v-model="kind" @change="load()"><el-radio-button value="">全部</el-radio-button><el-radio-button value="MERCHANT_CANCELLATION">商家取消</el-radio-button><el-radio-button value="REVERSAL">冲正</el-radio-button></el-radio-group></div>
-<el-table :data="data.items" empty-text="暂无信用变动"><el-table-column label="入账时间"><template #default="{row}">{{stamp(row.occurredAt)}}</template></el-table-column><el-table-column label="预约单号" prop="orderNo"/><el-table-column label="原因" prop="reason"/><el-table-column label="分值" align="right"><template #default="{row}"><b class="signal">{{row.scoreDelta>0?'+':''}}{{row.scoreDelta}}</b></template></el-table-column></el-table>
+<RecordTable :rows="data.items" :columns="{occurredAt:'入账时间',orderNo:'预约单号',reason:'原因',scoreDelta:'分值'}" empty-text="暂无信用变动">
+ <template #occurredAt="{row}">{{stamp(row.occurredAt)}}</template>
+ <template #orderNo="{row}"><ReferenceNo :value="row.orderNo"/></template>
+ <template #scoreDelta="{row}"><b class="signal">{{row.scoreDelta>0?'+':''}}{{row.scoreDelta}}</b></template>
+</RecordTable>
 <el-pagination v-if="data.total>20" layout="prev,pager,next" :total="data.total" :page-size="20" v-model:current-page="page" @current-change="load(false)"/>
 </template>
 <template v-else>
 <div class="metrics23"><div v-for="[name,value,info] in statistics" :key="name"><span>{{name}}</span><strong>{{value}}</strong><small v-if="info">{{info}}</small></div></div>
 <template v-if="ledger">
-<el-table :data="data.items.slice((page-1)*20,page*20)" empty-text="所选日期暂无收退款">
-<el-table-column label="交易时间" width="184"><template #default="{row}">{{stamp(row.completedAt)}}</template></el-table-column>
-<el-table-column prop="storeName" label="门店"/><el-table-column label="业务" prop="category"/>
-<el-table-column prop="paymentNo" label="流水号 / 业务单号" min-width="255"><template #default="{row}">{{row.paymentNo}}<div class="muted">{{row.referenceNo}}</div></template></el-table-column>
-<el-table-column label="支付渠道"><template #default="{row}">{{show('channel',row.channel)}}</template></el-table-column>
-<el-table-column label="收支" align="right" min-width="120"><template #default="{row}"><span :class="{signal:row.kind==='REFUND'}">{{row.kind==='REFUND'?'退 −':'收 +'}}{{money(row.amountCent)}}</span></template></el-table-column>
-</el-table>
+<RecordTable :rows="data.items.slice((page-1)*20,page*20)" empty-text="所选日期暂无收退款"
+ :columns="{completedAt:'交易时间',storeName:'门店',category:'业务',paymentNo:'流水号 / 业务单号',channel:'支付渠道',amountCent:'收支'}"
+ :widths="{paymentNo:150,channel:105,amountCent:106}">
+ <template #completedAt="{row}">{{stamp(row.completedAt)}}</template>
+ <template #paymentNo="{row}"><ReferenceNo :value="row.paymentNo"/><div class="muted"><ReferenceNo :value="row.referenceNo"/></div></template>
+ <template #channel="{row}">{{show('channel',row.channel)}}</template>
+ <template #amountCent="{row}"><span :class="{signal:row.kind==='REFUND'}">{{row.kind==='REFUND'?'退 −':'收 +'}}{{money(row.amountCent)}}</span></template>
+</RecordTable>
 <el-pagination layout="total,prev,pager,next" :total="data.items.length" :page-size="20" v-model:current-page="page"/>
 </template>
 <template v-else>
 <h2>门店对比</h2>
-<el-table :data="data.comparison"><el-table-column label="门店" prop="name"/><el-table-column label="到店人次" prop="visits"/><el-table-column label="到店会员" prop="people"/>
-<el-table-column label="预约利用率" min-width="165"><template #default="{row}">{{rate(row.reserved,row.capacity)}} <small class="muted">{{row.reserved}} / {{row.capacity}}</small><el-progress :percentage="row.capacity?Math.min(100,row.reserved/row.capacity*100):0" :show-text="false" :stroke-width="4" color="var(--signal)"/></template></el-table-column>
-<el-table-column label="入场高峰" min-width="128"><template #default="{row}">{{peak(row.id)}}</template></el-table-column><el-table-column label="门店净收款" align="right"><template #default="{row}">{{money(row.netCent)}}</template></el-table-column></el-table>
+<RecordTable :rows="data.comparison" :columns="{name:'门店',visits:'到店人次',people:'到店会员',reserved:'预约利用率',peak:'入场高峰',netCent:'门店净收款'}"
+ :widths="{reserved:158,peak:118}">
+ <template #reserved="{row}">{{rate(row.reserved,row.capacity)}} <small class="muted">{{row.reserved}} / {{row.capacity}}</small><el-progress :percentage="row.capacity?Math.min(100,row.reserved/row.capacity*100):0" :show-text="false" :stroke-width="4" color="var(--signal)"/></template>
+ <template #peak="{row}">{{peak(row.id)}}</template>
+ <template #netCent="{row}">{{money(row.netCent)}}</template>
+</RecordTable>
 <div class="hours23"><h2>分时到店 <span class="muted">{{Math.max(...hours)?'峰值 '+Math.max(...hours)+' 人次':'暂无到店记录'}}</span></h2>
 <div><el-tooltip v-for="(v,i) in hours" :key="i" :content="hour(i)+' · '+v+' 人次'"><span><i :class="{hot:v&&v===Math.max(...hours)}" :style="{height:Math.max(2,v/Math.max(1,...hours)*110)+'px'}"/>{{String(i).padStart(2,'0')}}</span></el-tooltip></div></div>
-<template v-if="data.showCards"><h2>卡产品销售 <span class="muted">全店通用</span></h2><el-table :data="data.cards" empty-text="所选日期暂无售卡记录"><el-table-column label="卡产品" prop="name"/><el-table-column label="售出" prop="sales"/><el-table-column label="退款笔数" prop="refunds"/><el-table-column label="净收款" align="right"><template #default="{row}">{{money(row.netCent)}}</template></el-table-column></el-table></template>
+<template v-if="data.showCards"><h2>卡产品销售 <span class="muted">全店通用</span></h2><RecordTable :rows="data.cards" :columns="{name:'卡产品',sales:'售出',refunds:'退款笔数',netCent:'净收款'}" empty-text="所选日期暂无售卡记录">
+ <template #netCent="{row}">{{money(row.netCent)}}</template>
+</RecordTable></template>
 </template></template></template></section>
 </template>

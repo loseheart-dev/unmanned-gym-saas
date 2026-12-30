@@ -1,4 +1,5 @@
 <script setup>
+import RecordTable from './RecordTable.vue'
 import {ref,computed,inject,onMounted,onUnmounted} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {RefreshCw,Paperclip} from '@lucide/vue'
@@ -93,17 +94,20 @@ onUnmounted(()=>{unsubscribe?.();sequence++})
 <el-button type="primary" v-if="sent&&can('REVIEW_HANDLE')" @click="compose">发布通知</el-button></div>
 </div>
 <p role="alert" v-if="error">{{error}}</p>
-<el-table v-if="sent" :data="rows" empty-text="暂无发送记录">
-<el-table-column label="通知" min-width="240"><template #default="{row}"><b>{{row.title}}</b><div class="muted">{{row.content}}</div></template></el-table-column>
-<el-table-column label="门店" prop="storeName"/><el-table-column label="会员编号" prop="userId"/><el-table-column label="发送人" prop="author"/>
-<el-table-column label="时间" min-width="170"><template #default="{row}">{{stamp(row.createdAt)}}</template></el-table-column>
-<el-table-column label="状态" width="82"><template #default="{row}">{{row.seen?'已读':'未读'}}</template></el-table-column></el-table>
-<el-table v-else :data="shown" @row-click="open" empty-text="暂无服务请求">
-<el-table-column label="服务请求" min-width="280"><template #default="{row}"><b :class="{urgentText:row.category==='SOS'&&row.status!=='RESOLVED'}">{{titles[row.category]}}</b> <Paperclip v-if="row.hasPhoto" :size="13"/><div class="muted ellipsis">{{row.description}}</div></template></el-table-column>
-<el-table-column label="门店" prop="storeName"/><el-table-column label="收到时间" min-width="175"><template #default="{row}">{{stamp(row.createdAt)}}</template></el-table-column>
-<el-table-column label="负责人"><template #default="{row}">{{row.assignee||'待领取'}}</template></el-table-column>
-<el-table-column label="进度"><template #default="{row}"><span :class="{signal:row.status==='OPEN'}">{{status[row.status]}}</span></template></el-table-column>
-<el-table-column width="82"><template #default="{row}"><el-button link @click.stop="open(row)">查看</el-button></template></el-table-column></el-table>
+<RecordTable v-if="sent" :rows="rows" empty-text="暂无发送记录"
+ :columns="{title:'通知',storeName:'门店',userId:'会员编号',author:'发送人',createdAt:'时间',seen:'状态'}" :widths="{title:230,author:96}">
+ <template #title="{row}"><b>{{row.title}}</b><div class="muted">{{row.content}}</div></template>
+ <template #createdAt="{row}">{{stamp(row.createdAt)}}</template>
+ <template #seen="{row}">{{row.seen?'已读':'未读'}}</template>
+</RecordTable>
+<RecordTable v-else :rows="shown" @row-click="open" empty-text="暂无服务请求"
+ :columns="{category:'服务请求',storeName:'门店',createdAt:'收到时间',assignee:'负责人',status:'进度',rowAction:'操作'}" :widths="{category:240,assignee:96}">
+ <template #category="{row}"><b :class="{urgentText:row.category==='SOS'&&row.status!=='RESOLVED'}">{{titles[row.category]}}</b> <Paperclip v-if="row.hasPhoto" :size="13"/><div class="muted">{{row.description}}</div></template>
+ <template #createdAt="{row}">{{stamp(row.createdAt)}}</template>
+ <template #assignee="{row}">{{row.assignee||'待领取'}}</template>
+ <template #status="{row}"><span :class="{signal:row.status==='OPEN'}">{{status[row.status]}}</span></template>
+ <template #rowAction><el-button link>查看</el-button></template>
+</RecordTable>
 <div v-if="page>1||rows.length===50" class="opbar"><el-button :disabled="page===1" @click="page--;load()">上一页</el-button>{{page}}<el-button :disabled="rows.length<50" @click="page++;load()">下一页</el-button></div>
 </section>
 <el-drawer :model-value="!!focus" @close="focus=null" size="min(540px,96vw)" :title="focus?.storeName" destroy-on-close>

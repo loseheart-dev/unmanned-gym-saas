@@ -90,6 +90,14 @@ test('详情和确认摘要不暴露未知字段、口令或内部枚举',()=>{
  assert.equal(show('hours',[{hour:12,capacity:5,newInternalField:'hidden',password:'hidden'}]),'小时 12，容量 5')
  assert.equal(show('permissions',['STORE_READ','REPORT_READ']),'查看门店、查看报表')
  assert.equal(show('eventType','ADMIN_LOGIN'),'管理员登录')
+ assert.deepEqual(['PASS_ISSUED','OPEN_RESULT','PASS_REMOVED'].map(v=>show('eventType',v)),
+   ['临时密码已下发','开门回执','临时密码已回收'])
+ assert.equal(show('eventType','ENTRY'),'入场')
+ assert.equal(show('direction','ENTRY'),'入口')
+ assert.equal(show('eventType','OFFLINE'),'设备离线')
+ assert.equal(show('onlineStatus','OFFLINE'),'离线')
+ assert.equal(show('action','SYNC_CREDENTIAL'),'同步通行凭证')
+ assert.equal(show('status','SUPERSEDED'),'已替代')
  assert.equal(show('name','ADMIN_LOGIN'),'ADMIN_LOGIN')
 })
 
@@ -324,4 +332,43 @@ test('门店图片切换时撤销旧 URL，迟到响应不覆盖新店，销毁�
  await turn()
  scope.stop()
  assert.deepEqual(released,['blob:bad','blob:new','blob:last'])
+})
+
+test('新建、预览和保存规则携带同一组配置，零宽限及零延时不会丢失',async t=>{
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  request={url,...options}
+  return Response.json({code:'OK',data:{}})
+ })
+ const policy={slotMinutes:30,entryGraceMinutes:0,exitGraceMinutes:8,noShowPenalty:7,
+   noShowLimit:2,inactivityMinutes:10,quietSeconds:9,lightOffDelaySeconds:0}
+ for(const op of [route('stores','post'),route('stores/{storeId}/rule-preview','post'),route('stores/{storeId}/rules','put')]){
+  await call(op,{storeId:id,...policy,reason:'调整营业时段',previewHash:'preview'},'store-policy-key','"v1"')
+  const body=JSON.parse(request.body)
+  for(const [k,v] of Object.entries(policy))assert.equal(body[k],v)
+  assert.equal(body.previewHash,op.m==='put'?'preview':undefined)
+  assert.deepEqual(op.fields.find(f=>f.name==='slotMinutes').e,[15,30,60])
+ }
+})
+
+import {tableLayout} from './tableLayout.js'
+
+test('会员在 960px 窗口保持九列，窄屏和抽屉中各业务字段只出现一次',()=>{
+ const table=path=>({...Object.fromEntries(columnsFor(path,[]).map(key=>[key,label(key)])),rowAction:'操作'})
+ const members=table('customers')
+ assert.equal(tableLayout(members,{},697).length,9)
+ assert.ok(members.totalSpendCent)
+ for(const op of routes.filter(r=>r.params.some(f=>f.name==='page'))){
+  const fields=table(op.p)
+  for(const width of [300,432,550,697,790,1200]){
+   const groups=tableLayout(fields,{},width)
+   assert.deepEqual(groups.flatMap(g=>g.keys).sort(),Object.keys(fields).sort(),op.p)
+   assert.ok(Math.abs(groups.reduce((sum,g)=>sum+parseFloat(g.width),0)-100)<0.01)
+  }
+ }
+})
+
+test('自动生成的列保留第九个业务字段并过滤内部字段',()=>{
+ const keys=['id','name','status','priceCent','createdAt','role','storeId','userId','totalSpendCent']
+ const data=Object.fromEntries([...keys,'password','merchantId','provider'].map(k=>[k,1]))
+ assert.deepEqual(columnsFor('other',[data]),keys)
 })

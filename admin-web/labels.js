@@ -1,4 +1,6 @@
 export const labels={
+ suggestedExitAt:'推断离场时间',totalSpendCent:'累计消费',noShowPenalty:'每次爽约扣分',noShowLimit:'30 天内限约门槛',
+ inactivityMinutes:'推断离场等待',quietSeconds:'空场观察',lightOffDelaySeconds:'延迟关灯',
  assigneeId:'负责人编号',assignmentTarget:'分派方式',handedOffAt:'转交时间',
  timezone:'统计时区',receiptCent:'收款总额',refundCent:'退款金额',bookingReceiptCent:'时段收款',cardReceiptCent:'购卡收款',overtimeReceiptCent:'超时收款',
  createdOrderCount:'新增订单',payingOrderCount:'付款订单',averageOrderReceiptCent:'单均收款',enteredCustomerCount:'入场人数',newCustomerCount:'首次到店人数',returningCustomerCount:'再次到店人数',
@@ -16,17 +18,23 @@ export const labels={
  remoteOpen:'支持远程开门',capabilities:'设备功能',identityReliable:'身份已核实',matchedOrderId:'匹配订单',matchedUserId:'匹配用户',providerPersonId:'厂商人员编号',scanCode:'扫码编号',accepted:'已受理',admin:'管理员',customer:'会员',phoneVerified:'手机号已验证',
  benefitTypes:'预约方式',cashDueCent:'现金应付',channels:'支付渠道',countReturnTarget:'应退次数',customerName:'会员姓名',month:'月份',netCent:'净额',operatorName:'操作人',overtimeDueCent:'超时应付',previousCashDueCent:'原现金应付',previousVersion:'原版本',refundTargetCent:'应退金额',revisionId:'修订编号',selectedSource:'选定来源',settledAt:'结算时间',settlementStatus:'结算状态',taskStatus:'任务状态',
  merchantName:'商家名称',scoreDelta:'信用分变动',affectedUnsoldSlots:'受影响的未售时段',canApply:'可应用',conflicts:'冲突明细',contentType:'文件类型',imageKey:'图片编号',objectKey:'文件编号',sizeBytes:'文件大小（字节）',uncoveredMinutes:'未覆盖时长',url:'链接',
- bookingDays:'可预约天数',deviceSource:'设备来源',entryGraceMinutes:'入场宽限时间',estimatedOccupancy:'预计在场人数',exitGraceMinutes:'离场宽限时间',lastBookableDate:'最晚可约日期',occupancySource:'客流来源',slotMinutes:'时段长度',store:'门店信息',
+ bookingDays:'可预约天数',deviceSource:'设备来源',entryGraceMinutes:'可提前入场',estimatedOccupancy:'预计在场人数',exitGraceMinutes:'离场宽限',lastBookableDate:'最晚可约日期',occupancySource:'客流来源',slotMinutes:'时段长度',store:'门店信息',
  alternative:'其他方式',authorizationId:'授权编号',available:'可用',consentAt:'同意时间',consentVersion:'授权版本',coverageKnown:'覆盖情况已知',deletedAt:'删除时间',deletionFlow:'删除进度',purpose:'用途',retentionDays:'保留天数',segments:'录像片段',storageType:'存储方式',
  admissionPaused:'暂停入场',pauseReason:'暂停原因',deviceId:'设备编号',providerAccountRef:'接入账号',providerDeviceId:'厂商设备编号',model:'型号',channelNo:'通道号',operationId:'操作编号',processingStatus:'处理状态',observedStatus:'当前状态',credentialId:'凭证编号',mode:'模式',accountRef:'接入账号',
  outstandingCent:'待补缴',bookingRestrictedUntil:'限约截止',inStoreVisitId:'在场记录',blockReason:'限制原因',baseAmountCent:'预约预付',benefitType:'预约方式',validDays:'有效期（天）',validTo:'有效期至',validFrom:'生效时间',purchaseNo:'购卡单号',purchaseAmountCent:'购卡金额',payDeadline:'支付截止',cancelStage:'取消进度',confirmedAt:'确认时间',cancelledAt:'取消时间',reviewRequired:'需要复核',capacityHeld:'占用名额',ruleSnapshot:'计费规则',paymentMode:'支付模式',refundableCent:'可退金额',cancelRequestedAt:'申请取消时间',cancelReason:'取消原因',
  category:'异常类型',summary:'摘要',onlineStatus:'在线状态',deviceType:'设备类型',direction:'方向',batteryPercent:'剩余电量',observedAt:'上报时间',evidenceSummary:'证据摘要',resolvedBy:'处理人',resolvedAt:'处理时间',baseUsageCent:'实际使用费',basePaidCent:'预约净收款',lastOrderId:'最近订单',authorizedEndAt:'授权截止',remaining:'余位',bookable:'可预约',unavailableReason:'不可约原因',
  id:'编号',merchantId:'商家编号',username:'账号',password:'密码',oldPassword:'旧密码',newPassword:'新密码',name:'名称',reason:'操作原因',status:'状态',initialPassword:'初始密码',role:'角色',permissions:'权限',staffId:'员工编号',address:'地址',latitude:'纬度',longitude:'经度',description:'介绍',images:'门店照片',openTime:'营业开始',closeTime:'营业结束',is24h:'全天营业',endsNextDay:'跨日营业',capacity:'容量',slotPriceCent:'预约单价',overtimePriceCent:'超时单价',overtimeCapCent:'超时上限',storeId:'门店',defaultEntryDeviceId:'入口设备编号',file:'图片',previewHash:'规则预览摘要',paused:'暂停入场',date:'日期',priceCent:'价格',slotId:'时段编号',blocked:'黑名单',keyword:'关键词',userId:'用户编号',reviewTaskId:'复核任务编号',creditEventId:'信用事件编号',hours:'分时容量',orderId:'订单编号',originalPaymentId:'原支付编号',amountCent:'金额',cardType:'卡类型',totalCount:'总次数',productId:'卡产品编号',cardId:'会员卡编号',decision:'决定',refundAmountCent:'退款金额',countDelta:'调整次数',visitId:'到店编号',kind:'业务类别',from:'开始时间',to:'截止时间',paymentId:'支付编号',expectedVersion:'当前版本',adjustmentCent:'调整金额',fromAt:'开始时间',toAt:'截止时间',visitNo:'到店单号',expectedUpdatedAt:'最后更新时间',expectedSettlementVersion:'结算版本',snapshotId:'快照编号',taskId:'任务编号',confirmedExitAt:'确认离场时间',sourceEventId:'来源事件编号',confirmedEntryAt:'确认入场时间',eventId:'事件编号',resolution:'处理结论',startDate:'开始日期',endDate:'结束日期',targetType:'目标类型',targetId:'目标编号',auditId:'审计编号',startHour:'起始小时',endHourExclusive:'截止小时',target:'转交对象',type:'类型',confirmation:'确认文字',createdAt:'创建时间',updatedAt:'更新时间',orderNo:'订单号',nickname:'昵称',phoneMasked:'手机号',creditScore:'信用分',storeCount:'门店总数',confirmedInStoreCount:'确认在场',unknownOccupancyStoreCount:'人数未知门店',openReviewCount:'未解决异常',todayNetReceiptCent:'今日模拟净额',asOf:'统计时间',reservedCount:'已预约',startAt:'开始',endAt:'结束',channel:'渠道',provider:'数据来源',version:'版本',paymentNo:'支付单号',cardNo:'卡号',remainingCount:'剩余次数',expiresAt:'到期时间',storeName:'门店名称',action:'操作',operatorId:'操作人',paidAt:'支付时间',netReceiptCent:'净收入',hour:'小时',businessDate:'营业日',orderCount:'订单量',statusReason:'状态原因',productName:'产品名称',memberCardId:'会员卡编号',paymentStatus:'支付状态',entryAt:'入场时间',exitAt:'离场时间',taskNo:'任务号',settlementNo:'账单号'
 }
+const deviceEvents={
+ ENTRY:'入场',EXIT:'离场',ONLINE:'设备上线',OFFLINE:'设备离线',
+ PASS_ISSUED:'临时密码已下发',PASS_REMOVED:'临时密码已回收',
+ OPEN_RESULT:'开门回执',CREDENTIAL_RESULT:'通行凭证回执',LIGHT_RESULT:'灯控回执'
+}
 const words={
+ SYNC_CREDENTIAL:'同步通行凭证',SUPERSEDED:'已替代',
  FAULT:'故障反馈',APPEAL:'费用申诉',SOS:'现场求助',ROLE_CONFIGURED:'岗位配置',STAFF_SCOPE_CHANGED:'岗位与门店调整',STAFF_REMOVED:'移除员工',SERVICE_REPLIED:'回复会员',REVIEW_HANDED_OFF:'转交任务',STORE_CONTACT:'更新门店电话',STORE_MESSAGE:'发布通知',
  STAFF_PASSWORD_RESET:'重置员工密码',
- STORE_OBSERVATION_HEALTH_CHANGED:'门店监测状态更新',LOW_BATTERY:'低电量',SELF_CONFIRM:'自主确认',MERCHANT_REVIEW:'商家复核',OPEN_CONFIRMED:'开门确认',FIXED_SLOT:'按时段计费',ACTUAL_MINUTE_V1:'按实际分钟计费',NOT_APPLICABLE:'无需退款',DEBIT:'扣次',COVER:'使用月卡',RELEASE:'撤销月卡使用',RETURN:'返次',ADJUST:'调整',
+ STORE_OBSERVATION_HEALTH_CHANGED:'门店监测状态更新',LOW_BATTERY:'低电量',SELF_CONFIRM:'自主确认',CAMERA_INFERRED:'推断离场',MERCHANT_REVIEW:'商家复核',OPEN_CONFIRMED:'开门确认',FIXED_SLOT:'按时段计费',ACTUAL_MINUTE_V1:'按实际分钟计费',NOT_APPLICABLE:'无需退款',DEBIT:'扣次',COVER:'使用月卡',RELEASE:'撤销月卡使用',RETURN:'返次',ADJUST:'调整',
  REFUND_PENDING:'退款中',OPERATOR:'运营人员',STORE_READ:'查看门店',STORE_CONTROL:'管理入场',CUSTOMER_READ:'查看会员',ORDER_READ:'查看订单',VISIT_READ:'查看到店记录',CARD_READ:'查看会员卡',FINANCE_READ:'查看财务',DEVICE_READ:'查看设备',DEVICE_CONTROL:'控制设备',VIDEO_READ:'查看视频',LIGHT_CONTROL:'控制灯光',REVIEW_READ:'查看复核任务',REVIEW_HANDLE:'处理复核任务',REPORT_READ:'查看报表',REPORT_REFRESH:'刷新报表',AUDIT_READ:'查看操作审计',
  APPROVE:'通过',REJECT:'驳回',RECEIPT:'收款',REFUND:'退款',MANUAL_QUEUE:'人工处理',MERCHANT_CANCELLATION:'商家取消',REVERSAL:'冲正',LOCK:'门锁',CAMERA:'摄像头',LIGHT:'照明',ENTRY:'入口',EXIT:'出口',INDOOR:'室内',ENVIRONMENT:'环境',EZVIZ:'萤石',AUTO:'自动',MANUAL:'手动',LIGHT_ON:'开灯',LIGHT_OFF:'关灯',
  ADMIN_LOGIN:'管理员登录',ADMIN_LOGOUT:'管理员退出',ADMIN_PASSWORD_CHANGED:'修改密码',ADMIN_MANUAL_CANCEL_ACCEPTED:'受理人工取消',MERCHANT_DISABLED:'停用商家',MERCHANT_NAME_CHANGED:'修改商家名称',STAFF_CREATED:'新增员工',STAFF_ROLE_CHANGED:'修改员工角色',STAFF_STATUS_CHANGED:'变更员工状态',
@@ -41,6 +49,9 @@ export function show(k,v){
  if(k==='images'&&Array.isArray(v))return v.length+' 张'
  if(Array.isArray(v))return v.map(item=>show(k,item)).join('、')||'—'
  if(typeof v==='object')return Object.entries(v).filter(([key])=>hasLabel(key)&&!/password/i.test(key)).map(([key,value])=>label(key)+' '+show(key,value)).join('，')||'—'
+ if(k==='noShowPenalty')return v+' 分'
+ if(k==='noShowLimit')return v+' 次'
+ if(k==='quietSeconds'||k==='lightOffDelaySeconds')return v+' 秒'
  if(k==='batteryPercent')return v+'%'
  if(/Cent$/.test(k))return '¥'+(v/100).toFixed(2)
  if(/Minutes$/.test(k))return v+' 分钟'
@@ -54,6 +65,7 @@ export function show(k,v){
   const title={note:'',observedAt:'记录时间 ',source:'来源 ',timeReliability:'时间可信度 ',category:'类型 ',confidence:'置信度 '}[key]
   return title+show(key,value)
  }).filter(Boolean).join(' · ')||'—'
+ if(k==='eventType'&&Object.hasOwn(deviceEvents,v))return deviceEvents[v]
  if(k==='action'&&v==='OPEN')return '开门'
  if(k==='errorMessage'&&String(v).endsWith('设备执行失败'))return '设备未响应'
  if(k==='summary'&&typeof v==='string')return v.split(' / ').map(part=>Object.hasOwn(words,part)?words[part]:part.replace(/^visit=/,'到店编号 ').replace(/^order=/,'订单号 ')).join(' · ')

@@ -1,6 +1,7 @@
 <script setup>
 import {ref,computed,watch,onBeforeUnmount} from 'vue'
 import LockTerminal from './LockTerminal.vue'
+import QuickTests from './QuickTests.vue'
 import {ElMessageBox} from 'element-plus'
 import QRCode from 'qrcode'
 import {Camera,DoorClosed,DoorOpen,Lightbulb,Users,Video,Play} from '@lucide/vue'
@@ -11,9 +12,21 @@ import {useStudioCamera} from './useStudioCamera'
 const props=defineProps({stores:Array,tab:String})
 const store=ref(''),gates=ref([]),gate=ref(''),qr=ref(''),state=ref(),error=ref('')
 const lock=ref(null),terminal=ref(false),sending=ref(false),resultMessage=ref('')
+// The loopback preview belongs to this Mac, independent of store video and recording.
+const localDemo=location.origin==='http://127.0.0.1:34674'
+const showLocal=ref(false),previewFrame=ref(null)
+function sizePreview(event){
+ if(event.origin==='http://127.0.0.1:18765'&&previewFrame.value&&event.source===previewFrame.value.contentWindow){
+  previewFrame.value.classList.toggle('wide',event.data?.monoPreviewWide===true)
+ }
+}
+if(localDemo)window.addEventListener('message',sizePreview)
+onBeforeUnmount(()=>window.removeEventListener('message',sizePreview))
+watch([store,gate,()=>props.tab],()=>{showLocal.value=false})
 const viewing=computed(()=>props.tab==='studio/camera')
 const {live,running,starting,person,warning,uploadError,previewError,cameras,cameraId,remote,
  replay,selected,clips,play,next,start,stop,observation}=useStudioCamera(store,viewing)
+watch(selected,value=>{if(value)showLocal.value=false})
 const labels={OPEN:'扫码开门',ENTRY:'密码入场',LIGHT_ON:'开灯',LIGHT_OFF:'关灯',ONLINE:'上线',OFFLINE:'离线',LOW_BATTERY:'低电量',DOOR_LEFT_OPEN:'门未关',HUMAN_ALARM:'人形告警'}
 const results={PENDING:'等待回执',RUNNING:'执行中',UNKNOWN:'待核实',SUCCEEDED:'成功',FAILED:'失败',SUPERSEDED:'已替代',PROCESSED:'',IGNORED:'已忽略'}
 const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
@@ -123,6 +136,8 @@ onBeforeUnmount(reset)
  </div>
  <p v-if="error" role="alert">{{error}}</p>
  <p v-if="warning||uploadError||previewError" role="alert">{{uploadError||previewError||warning}}</p>
+ <QuickTests :store="store" :gate="gate" :active="tab==='studio'"
+  :occupants="status?.occupants" :pass-count="lock?.passes?.length"/>
  <div v-if="gate" class="studio-layout">
   <div v-show="tab==='studio'" class="focus">
    <img v-if="qr" class="qr" :src="qr" alt="小程序扫码开门二维码">
@@ -132,7 +147,8 @@ onBeforeUnmount(reset)
    <a href="#access-credentials">通行凭证</a>
   </div>
   <div v-show="viewing" class="monitor">
-   <div class="screen">
+   <iframe v-if="showLocal&&viewing" ref="previewFrame" class="local-preview" title="本机局域网 · 萤石 C6c" src="http://127.0.0.1:18765/" allowfullscreen></iframe>
+   <div v-show="!showLocal" class="screen">
     <video ref="live" v-show="running&&!selected" muted playsinline autoplay></video>
     <video v-if="replay" controls muted playsinline autoplay :src="replay" @ended="next"></video>
     <img v-else-if="remote&&!running&&!selected" :src="remote" alt="同店实时画面">
@@ -141,22 +157,24 @@ onBeforeUnmount(reset)
    </div>
    <div class="bar">
     <button v-if="selected" @click="play('')">返回实时画面</button>
-    <template v-if="!running&&!starting">
+    <button v-if="localDemo&&!running&&!starting&&!selected" :aria-pressed="showLocal" @click="showLocal=!showLocal">{{showLocal?'关闭局域网预览':'预览本机局域网 C6c'}}</button>
+    <template v-if="!running&&!starting&&!showLocal">
      <select v-if="cameras.length>1" v-model="cameraId" aria-label="摄像头">
       <option v-for="(c,i) in cameras" :key="c.deviceId" :value="c.deviceId">{{c.label||'摄像头 '+(i+1)}}</option>
      </select>
      <button class="solid" :disabled="!state?.camera" @click="play('');start()">开启本机摄像头并录制</button>
     </template>
-    <span class="muted">无声 · 同店管理员可查看</span>
+    <span v-if="!showLocal" class="muted">无声 · 同店管理员可查看</span>
    </div>
-   <p v-if="state&&!state.camera" role="alert">本店模拟摄像头未上线</p>
+   <p v-if="!showLocal&&state&&!state.camera" role="alert">本店模拟摄像头未上线</p>
   </div>
   <div v-if="tab==='studio/light'&&status" class="focus lighting">
    <Lightbulb :class="{on:status.lit}" :size="84" :stroke-width="1.3"/>
    <h3>{{status.lit?'灯光已开启':'灯光已关闭'}}</h3>
    <p>{{status.automatic?'自动联动':'未启用自动灯控'}} · {{status.occupants}} 人在场</p>
-   <p v-if="state.remaining!=null">{{state.remaining}} 秒后关灯</p>
-   <button class="solid" :disabled="sending||!status.automatic||(status.lit&&status.occupants>0)" @click="control('LIGHT')">{{status.lit?'关灯':'开灯'}}</button>
+   <p v-if="status.lit&&status.lightHeldForReview">离场待复核，暂时保持照明</p>
+   <p v-else-if="state.remaining!=null">{{state.remaining}} 秒后关灯</p>
+   <button class="solid" :disabled="sending||!status.automatic||(status.lit&&(status.occupants>0||status.lightHeldForReview))" @click="control('LIGHT')">{{status.lit?'关灯':'开灯'}}</button>
   </div>
   <div class="side">
    <div class="indicators" v-if="status">
@@ -230,6 +248,8 @@ input{width:140px;margin-left:5px}
 .focus h3{font-size:19px}
 .focus a,time,small{color:var(--ink-2)}
 .focus form{justify-content:center;margin-top:12px}
+.local-preview.wide{position:fixed;inset:0;width:100vw;height:100dvh;border-radius:0;z-index:3000}
+.local-preview{display:block;width:100%;height:auto;min-height:320px;border:none;border-radius:12px;margin-bottom:16px;background:#101214;aspect-ratio:4/3}
 .screen{aspect-ratio:4/3;background:#09090b;color:#999;border-radius:12px;position:relative;display:grid;place-items:center;overflow:hidden;margin-bottom:16px}
 .screen img,.screen video{position:absolute;width:100%;height:100%;object-fit:contain}
 .screen span{position:absolute;top:14px;left:14px;background:#000a;padding:7px 10px;border-radius:6px;color:white}

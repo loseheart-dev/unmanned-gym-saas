@@ -14,6 +14,8 @@ import Team from './Team.vue'
 import Support from './Support.vue'
 import {Sun,Moon,Bell} from '@lucide/vue'
 import {visiblePoll} from './visiblePoll.js'
+const CampusCamera=defineAsyncComponent(()=>import('./CampusCamera.vue'))
+const cameraEnabled=ref(false)
 const CameraStudio=defineAsyncComponent(()=>import('./CameraStudio.vue'))
 const user=ref(),login=ref({}),busy=ref(false),error=ref(''),stores=ref([])
 const custom={'reports/insights':Insights,reconciliation:Insights,'merchant/credit':Insights,'merchant/credit-events':Insights,team:Team,support:Support,messages:Support}
@@ -41,6 +43,7 @@ async function alerts(){
  }catch{}
 }
 watch(user,(account,_,cleanup)=>{
+ cameraEnabled.value=false
  urgent.value=0
  ticketTitles.value=new Map()
  if(!account||account.demo)return
@@ -48,6 +51,9 @@ watch(user,(account,_,cleanup)=>{
  let stop
  const timer=setTimeout(()=>{
   if(allowed(route('support')))stop=visiblePoll(()=>Promise.all([alerts(),refreshTickets?.()]),12000)
+  if(account.role==='ADMIN')desk('campus-camera/enabled').then(enabled=>{
+   if(user.value===account)cameraEnabled.value=enabled===true
+  }).catch(()=>{})
   if(account.role==='ADMIN')desk('studio/enabled').then(enabled=>{
    if(user.value===account)studioEnabled.value=enabled===true
   }).catch(()=>{})
@@ -61,6 +67,7 @@ const studioEnabled=ref(false)
 const selectedPath=computed(()=>path.value==='team'?'staff':path.value)
 const allowed=o=>canAccess(user.value,o)
 const nav=computed(()=>menu.map(([key,name,pages])=>({key,name,tabs:Object.entries(pages).filter(([p])=>
+ p==='campus-camera'?cameraEnabled.value&&user.value?.role==='ADMIN'&&!user.value.demo:
  key==='studio'?user.value?.role==='ADMIN'&&!user.value.demo&&studioEnabled.value:allowed(route(p)))})).filter(g=>g.tabs.length))
 const group=computed(()=>nav.value.find(g=>g.tabs.some(([p])=>p===selectedPath.value))||nav.value[0])
 const page=computed(()=>group.value?.tabs.find(([p])=>p===selectedPath.value)||group.value?.tabs[0])
@@ -144,6 +151,7 @@ if(import.meta.env.VITE_MONO_STUDIO==='1')onMounted(demoLogin)
 <Team v-if="path==='team'"/><Panel v-else :op="route('staff')"/>
 </template>
 <component v-else-if="custom[page[0]]" :is="custom[page[0]]" :key="page[0]" :path="page[0]"/>
+<CampusCamera v-else-if="page[0]==='campus-camera'&&cameraEnabled"/>
 <CameraStudio v-else-if="group.key==='studio'" :stores="stores" :tab="page[0]"/>
 <Panel v-else :key="page[0]" :op="route(page[0])" :ids="page[0]==='devices'&&deviceStore?{storeId:deviceStore}:reportStore&&['reports/occupancy','reports/daily'].includes(page[0])?{storeId:reportStore}:{}"/>
 </main></div>
