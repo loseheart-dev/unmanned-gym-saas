@@ -2,16 +2,15 @@
 openapi: 3.1.0
 info:
   title: 无人健身房 SaaS 统一接口契约
-  version: 2.0.0
+  version: 2.1.0
   description: |
-    两端原型与后端共用的唯一契约。
+    MONO 课程版核心业务接口。模拟设备场景与录像接口见随包接口文档。
 
     - 每个 operation 带 `x-owner`（mini-app / admin-web / backend）与 `x-status`（implemented / planned / reserved）
-    - `implemented` 表示 origin/main 上已有 controller 映射，其余为待实现
-    - 设备、视频、人脸、灯控（原文档第 10–13 章）本轮不纳入，闭环保通后再补
+    - `implemented` 表示本地版本已有控制器映射
     - 公共约定见 docs/api-conventions.md
 servers:
-- url: http://localhost:8080/api/v1
+- url: http://localhost:8080
   description: 本地开发；部署必须 HTTPS
 security:
 - bearerAuth: []
@@ -423,9 +422,8 @@ paths:
                         - phoneVerified
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           nickname:
                             type:
                             - string
@@ -871,9 +869,8 @@ paths:
                     - phoneVerified
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       nickname:
                         type:
                         - string
@@ -893,13 +890,75 @@ paths:
           "$ref": "#/components/responses/Err409"
         '503':
           "$ref": "#/components/responses/Err503"
+  "/api/v1/app/me/phone-binding/challenge":
+    post:
+      tags: [个人资料]
+      operationId: issueAppPhoneBindingCode
+      summary: 生成小程序内展示的模拟绑定验证码
+      description: 课程模拟环境中由后端随机生成，绑定当前登录顾客和手机号。重新获取会使旧码失效。验证码仅用于手机号绑定。
+      security:
+      - bearerAuth: []
+      x-owner: mini-app
+      x-status: implemented
+      x-contract-ref: '2.7'
+      parameters:
+      - "$ref": "#/components/parameters/XRequestIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: {type: string, pattern: '^1[3-9][0-9]{9}$', writeOnly: true}
+      responses:
+        '200':
+          description: 返回验证码与有效期
+          headers:
+            X-Request-Id:
+              "$ref": "#/components/headers/XRequestId"
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, requestId, serverTime, data]
+                properties:
+                  code: {type: string, const: OK}
+                  message: {type: string}
+                  requestId: {type: string}
+                  serverTime: {type: string, format: date-time}
+                  data:
+                    type: object
+                    required: [challengeId, code, expiresIn]
+                    properties:
+                      challengeId: {type: string, format: uuid}
+                      code: {type: string, pattern: '^[0-9]{6}$'}
+                      expiresIn: {type: integer, const: 300}
+        '400':
+          "$ref": "#/components/responses/Err400"
+        '401':
+          "$ref": "#/components/responses/Err401"
+        '403':
+          "$ref": "#/components/responses/Err403"
+        '409':
+          "$ref": "#/components/responses/Err409"
+        '422':
+          "$ref": "#/components/responses/Err422"
+        '429':
+          "$ref": "#/components/responses/Err429"
+        '503':
+          "$ref": "#/components/responses/Err503"
   "/api/v1/app/me/phone-binding":
     post:
       tags:
       - 个人资料
       operationId: bindAppPhone
       summary: 绑定已验证手机号
-      description: 需顾客 JWT。后端向微信兑换一次性授权码，加密保存已验证手机号；未开通能力返回 422，不影响预约。授权码不入日志或快照；幂等指纹只保留不可逆摘要。号码已归另一主体返回 409 PHONE_ALREADY_BOUND。
+      description: 课程模拟环境先获取绑定验证码，提交 phone、challengeId 和 phoneCode。验证码限本人、该号码、5 分钟内一次使用，重复绑定已有主体的号码返回冲突。仅保存加密号码、检索索引及掩码。
       security:
       - bearerAuth: []
       x-owner: mini-app
@@ -917,13 +976,12 @@ paths:
               additionalProperties: false
               required:
               - phoneCode
+              - phone
+              - challengeId
               properties:
-                phoneCode:
-                  type: string
-                  minLength: 1
-                  maxLength: 512
-                  writeOnly: true
-                  description: 本次微信授权的一次性兑换 code，不接受手机号明文。
+                phone: {"type": "string", "pattern": "^1[3-9][0-9]{9}$", "writeOnly": true}
+                challengeId: {"type": "string", "format": "uuid", "writeOnly": true}
+                phoneCode: {"type": "string", "minLength": 1, "maxLength": 512, "writeOnly": true, "description": "本次绑定的 6 位验证码，按字符串提交并保留前导 0"}
       responses:
         '200':
           description: 操作成功
@@ -966,9 +1024,8 @@ paths:
                     - phoneVerified
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       nickname:
                         type:
                         - string
@@ -1046,9 +1103,8 @@ paths:
                     - phoneVerified
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       nickname:
                         type:
                         - string
@@ -2530,9 +2586,8 @@ paths:
                         - phoneVerified
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           nickname:
                             type:
                             - string
@@ -2624,13 +2679,11 @@ paths:
                             type: object
                             properties:
                               id:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               merchantId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               merchantName:
                                 type: string
                                 description: 商家名称
@@ -2650,18 +2703,10 @@ paths:
                               slotPriceCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 当前默认价格
-                              estimatedOccupancy:
-                                type:
-                                - integer
-                                - 'null'
-                                minimum: 0
-                                maximum: 9007199254740991
-                                description: 按确认进出计算，未知为null
-                              occupancySource:
-                                type: string
-                                enum:
-                                - CONFIRMED_RECORDS
-                                - UNKNOWN
+                              capacity: {"type": "integer", "minimum": 1}
+                              availableCapacity: {"type": "integer", "minimum": 0, "description": "实时空闲位，独立于未来时段库存"}
+                              estimatedOccupancy: {"type": "integer", "minimum": 0, "description": "按确认入场与已离场记录统计当前在场人数"}
+                              occupancySource: {"type": "string", "const": "CONFIRMED_RECORDS"}
                               deviceSource:
                                 type: string
                                 enum:
@@ -2753,16 +2798,11 @@ paths:
                             - address
                             - status
                             - slotPriceCent
+                            - capacity
+                            - availableCapacity
                             - estimatedOccupancy
                             - occupancySource
                             - deviceSource
-                            - coverImageUrl
-                            - latitude
-                            - longitude
-                            - distanceMeters
-                            - admissionPaused
-                            - liveFull
-                            - availability
                 additionalProperties: false
                 required:
                 - code
@@ -2823,13 +2863,11 @@ paths:
                         type: object
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           merchantId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           merchantName:
                             type: string
                             description: 商家名称
@@ -2849,18 +2887,10 @@ paths:
                           slotPriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 当前默认价格
-                          estimatedOccupancy:
-                            type:
-                            - integer
-                            - 'null'
-                            minimum: 0
-                            maximum: 9007199254740991
-                            description: 按确认进出计算，未知为null
-                          occupancySource:
-                            type: string
-                            enum:
-                            - CONFIRMED_RECORDS
-                            - UNKNOWN
+                          capacity: {"type": "integer", "minimum": 1}
+                          availableCapacity: {"type": "integer", "minimum": 0, "description": "实时空闲位，独立于未来时段库存"}
+                          estimatedOccupancy: {"type": "integer", "minimum": 0, "description": "按确认入场与已离场记录统计当前在场人数"}
+                          occupancySource: {"type": "string", "const": "CONFIRMED_RECORDS"}
                           deviceSource:
                             type: string
                             enum:
@@ -2877,6 +2907,8 @@ paths:
                         - address
                         - status
                         - slotPriceCent
+                        - capacity
+                        - availableCapacity
                         - estimatedOccupancy
                         - occupancySource
                         - deviceSource
@@ -2918,10 +2950,7 @@ paths:
                         type: string
                         const: Asia/Shanghai
                         description: 业务时区
-                      slotMinutes:
-                        type: integer
-                        const: 60
-                        description: 固定60
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
                       bookingDays:
                         type: integer
                         const: 7
@@ -2940,14 +2969,8 @@ paths:
                         - string
                         - 'null'
                         description: 暂停准入的原因
-                      entryGraceMinutes:
-                        type: integer
-                        const: 0
-                        description: 固定0
-                      exitGraceMinutes:
-                        type: integer
-                        const: 0
-                        description: 固定0
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                     required:
                     - store
                     - description
@@ -3180,9 +3203,8 @@ paths:
                             type: object
                             properties:
                               id:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               name:
                                 type: string
                                 description: 门店名称
@@ -3236,6 +3258,14 @@ paths:
                               overtimePriceCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 每分钟超时费
+                              slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                              entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                              noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                              noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                              inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                              quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                              lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                               overtimeCapCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 每次连续使用超时封顶
@@ -3345,6 +3375,14 @@ paths:
                 overtimePriceCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每分钟超时费
+                slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                 overtimeCapCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每次连续使用超时封顶
@@ -3402,9 +3440,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -3458,6 +3495,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -3495,6 +3540,14 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
@@ -3568,9 +3621,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -3624,6 +3676,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -3688,13 +3748,19 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
                     - pauseReason
                     - etag
-                    - defaultEntryDeviceId
-                    - capacitySchedule
                 additionalProperties: false
                 required:
                 - code
@@ -3822,9 +3888,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -3878,6 +3943,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -3942,13 +4015,19 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
                     - pauseReason
                     - etag
-                    - defaultEntryDeviceId
-                    - capacitySchedule
                 additionalProperties: false
                 required:
                 - code
@@ -4159,6 +4238,14 @@ paths:
                 overtimePriceCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每分钟超时费
+                slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                 overtimeCapCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每次连续使用超时封顶
@@ -4319,6 +4406,14 @@ paths:
                 overtimePriceCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每分钟超时费
+                slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                 overtimeCapCent:
                   "$ref": "#/components/schemas/Money"
                   description: 每次连续使用超时封顶
@@ -4373,9 +4468,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -4429,6 +4523,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -4466,6 +4568,14 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
@@ -4571,9 +4681,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -4627,6 +4736,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -4664,6 +4781,14 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
@@ -4767,9 +4892,8 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       name:
                         type: string
                         description: 门店名称
@@ -4823,6 +4947,14 @@ paths:
                       overtimePriceCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每分钟超时费
+                      slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                      entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
+                      noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                      noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                      inactivityMinutes: {"type": "integer", "minimum": 1, "maximum": 180, "description": "持续无人活动后推断离场的分钟数"}
+                      quietSeconds: {"type": "integer", "minimum": 1, "maximum": 3600, "description": "空场观察秒数"}
+                      lightOffDelaySeconds: {"type": "integer", "minimum": 0, "maximum": 3600, "description": "观察结束后延迟关灯秒数"}
                       overtimeCapCent:
                         "$ref": "#/components/schemas/Money"
                         description: 每次连续使用超时封顶
@@ -4860,6 +4992,14 @@ paths:
                     - capacity
                     - slotPriceCent
                     - overtimePriceCent
+                    - slotMinutes
+                    - entryGraceMinutes
+                    - exitGraceMinutes
+                    - noShowPenalty
+                    - noShowLimit
+                    - inactivityMinutes
+                    - quietSeconds
+                    - lightOffDelaySeconds
                     - overtimeCapCent
                     - status
                     - admissionPaused
@@ -5638,9 +5778,8 @@ paths:
                             type: object
                             properties:
                               userId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               nickname:
                                 type:
                                 - string
@@ -5674,12 +5813,12 @@ paths:
                               outstandingCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 本商家已确认超时欠费
+                              totalSpendCent: {"type": "integer", "description": "预约、卡和补缴实收扣除成功退款，同一商家及所选门店范围，单位分"}
                               inStoreVisitId:
                                 type:
-                                - integer
+                                - string
                                 - 'null'
-                                minimum: 1
-                                maximum: 9007199254740991
+                                pattern: ^[1-9][0-9]{0,18}$
                                 description: 本商家未结束到店
                             required:
                             - userId
@@ -5690,6 +5829,7 @@ paths:
                             - creditScore
                             - bookingRestrictedUntil
                             - outstandingCent
+                            - totalSpendCent
                             - inStoreVisitId
                 additionalProperties: false
                 required:
@@ -5758,9 +5898,8 @@ paths:
                     type: object
                     properties:
                       userId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       nickname:
                         type:
                         - string
@@ -5794,12 +5933,12 @@ paths:
                       outstandingCent:
                         "$ref": "#/components/schemas/Money"
                         description: 本商家已确认超时欠费
+                      totalSpendCent: {"type": "integer", "description": "预约、卡和补缴实收扣除成功退款，同一商家及所选门店范围，单位分"}
                       inStoreVisitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                         description: 本商家未结束到店
                     required:
                     - userId
@@ -5810,6 +5949,7 @@ paths:
                     - creditScore
                     - bookingRestrictedUntil
                     - outstandingCent
+                    - totalSpendCent
                     - inStoreVisitId
                 additionalProperties: false
                 required:
@@ -5983,27 +6123,19 @@ paths:
                               ruleSnapshot:
                                 type: object
                                 properties:
-                                  version:
-                                    type: string
-                                    const: v1.0
-                                  slotMinutes:
-                                    type: integer
-                                    const: 60
-                                    description: 固定60分钟
-                                  entryGraceMinutes:
-                                    type: integer
-                                    const: 0
-                                    description: 固定0，不支持提前入场
-                                  exitGraceMinutes:
-                                    type: integer
-                                    const: 0
-                                    description: 固定0，无免费延迟
+                                  version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                                  slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                                  entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                                  exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                                   overtimePriceCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
                                   overtimeCapCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
+                                  noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                                  noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                                  basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                                   rounding:
                                     type: string
                                     enum:
@@ -6104,24 +6236,20 @@ paths:
                             type: object
                             properties:
                               id:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               visitNo:
                                 type: string
                                 description: 到店业务号
                               merchantId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               storeId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               userId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               status:
                                 type: string
                                 enum:
@@ -6147,31 +6275,21 @@ paths:
                                 - SELF_CONFIRM
                                 - MERCHANT_REVIEW
                                 description: 入场来源DEVICE/SELF_CONFIRM/MERCHANT_REVIEW
-                              exitSource:
-                                type:
-                                - string
-                                - 'null'
-                                enum:
-                                - DEVICE
-                                - SELF_CONFIRM
-                                - MERCHANT_REVIEW
-                                - 
-                                description: 离场确认来源
+                              exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                               authorizedEndAt:
                                 type: string
                                 format: date-time
                                 pattern: Z$
                                 description: 带时区的ISO8601时间点，UTC示例
                               lastOrderId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               usedOrderIds:
                                 type: array
                                 items:
-                                  type: integer
-                                  minimum: 1
-                                  maximum: 9007199254740991
+                                  type: string
+                                  pattern: ^[1-9][0-9]{0,18}$
                                 description: 本次到店已实际使用的订单，不提前含未来段
                               reviewRequired:
                                 type: boolean
@@ -6588,9 +6706,8 @@ paths:
                     type: object
                     properties:
                       userId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       nickname:
                         type:
                         - string
@@ -6624,12 +6741,12 @@ paths:
                       outstandingCent:
                         "$ref": "#/components/schemas/Money"
                         description: 本商家已确认超时欠费
+                      totalSpendCent: {"type": "integer", "description": "预约、卡和补缴实收扣除成功退款，同一商家及所选门店范围，单位分"}
                       inStoreVisitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                         description: 本商家未结束到店
                     required:
                     - userId
@@ -6640,6 +6757,7 @@ paths:
                     - creditScore
                     - bookingRestrictedUntil
                     - outstandingCent
+                    - totalSpendCent
                     - inStoreVisitId
                 additionalProperties: false
                 required:
@@ -7004,31 +7122,19 @@ paths:
                         type: object
                         description: 下单时冻结的营业/计费规则
                         properties:
-                          version:
-                            type: string
-                            enum:
-                            - v1.0
-                          slotMinutes:
-                            type: integer
-                            enum:
-                            - 60
-                            description: 固定60分钟
-                          entryGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，不支持提前入场
-                          exitGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，无免费延迟
+                          version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                          slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                          entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           overtimePriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
                           overtimeCapCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
+                          noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                          noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                          basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                           rounding:
                             type: string
                             enum:
@@ -7285,31 +7391,19 @@ paths:
                                 type: object
                                 description: 下单时冻结的营业/计费规则
                                 properties:
-                                  version:
-                                    type: string
-                                    enum:
-                                    - v1.0
-                                  slotMinutes:
-                                    type: integer
-                                    enum:
-                                    - 60
-                                    description: 固定60分钟
-                                  entryGraceMinutes:
-                                    type: integer
-                                    enum:
-                                    - 0
-                                    description: 固定0，不支持提前入场
-                                  exitGraceMinutes:
-                                    type: integer
-                                    enum:
-                                    - 0
-                                    description: 固定0，无免费延迟
+                                  version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                                  slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                                  entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                                  exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                                   overtimePriceCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
                                   overtimeCapCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
+                                  noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                                  noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                                  basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                                   rounding:
                                     type: string
                                     enum:
@@ -7527,31 +7621,19 @@ paths:
                         type: object
                         description: 下单时冻结的营业/计费规则
                         properties:
-                          version:
-                            type: string
-                            enum:
-                            - v1.0
-                          slotMinutes:
-                            type: integer
-                            enum:
-                            - 60
-                            description: 固定60分钟
-                          entryGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，不支持提前入场
-                          exitGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，无免费延迟
+                          version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                          slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                          entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           overtimePriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
                           overtimeCapCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
+                          noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                          noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                          basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                           rounding:
                             type: string
                             enum:
@@ -7827,31 +7909,19 @@ paths:
                             type: object
                             description: 下单时冻结的营业/计费规则
                             properties:
-                              version:
-                                type: string
-                                enum:
-                                - v1.0
-                              slotMinutes:
-                                type: integer
-                                enum:
-                                - 60
-                                description: 固定60分钟
-                              entryGraceMinutes:
-                                type: integer
-                                enum:
-                                - 0
-                                description: 固定0，不支持提前入场
-                              exitGraceMinutes:
-                                type: integer
-                                enum:
-                                - 0
-                                description: 固定0，无免费延迟
+                              version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                              slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                              entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                               overtimePriceCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 金额，单位分
                               overtimeCapCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 金额，单位分
+                              noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                              noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                              basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                               rounding:
                                 type: string
                                 enum:
@@ -8157,31 +8227,19 @@ paths:
                         type: object
                         description: 下单时冻结的营业/计费规则
                         properties:
-                          version:
-                            type: string
-                            enum:
-                            - v1.0
-                          slotMinutes:
-                            type: integer
-                            enum:
-                            - 60
-                            description: 固定60分钟
-                          entryGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，不支持提前入场
-                          exitGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，无免费延迟
+                          version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                          slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                          entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           overtimePriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
                           overtimeCapCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
+                          noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                          noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                          basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                           rounding:
                             type: string
                             enum:
@@ -8450,31 +8508,19 @@ paths:
                                 type: object
                                 description: 下单时冻结的营业/计费规则
                                 properties:
-                                  version:
-                                    type: string
-                                    enum:
-                                    - v1.0
-                                  slotMinutes:
-                                    type: integer
-                                    enum:
-                                    - 60
-                                    description: 固定60分钟
-                                  entryGraceMinutes:
-                                    type: integer
-                                    enum:
-                                    - 0
-                                    description: 固定0，不支持提前入场
-                                  exitGraceMinutes:
-                                    type: integer
-                                    enum:
-                                    - 0
-                                    description: 固定0，无免费延迟
+                                  version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                                  slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                                  entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                                  exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                                   overtimePriceCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
                                   overtimeCapCent:
                                     "$ref": "#/components/schemas/Money"
                                     description: 金额，单位分
+                                  noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                                  noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                                  basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                                   rounding:
                                     type: string
                                     enum:
@@ -8662,31 +8708,19 @@ paths:
                         type: object
                         description: 下单时冻结的营业/计费规则
                         properties:
-                          version:
-                            type: string
-                            enum:
-                            - v1.0
-                          slotMinutes:
-                            type: integer
-                            enum:
-                            - 60
-                            description: 固定60分钟
-                          entryGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，不支持提前入场
-                          exitGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，无免费延迟
+                          version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                          slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                          entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           overtimePriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
                           overtimeCapCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
+                          noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                          noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                          basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                           rounding:
                             type: string
                             enum:
@@ -8923,31 +8957,19 @@ paths:
                             type: object
                             description: 下单时冻结的营业/计费规则
                             properties:
-                              version:
-                                type: string
-                                enum:
-                                - v1.0
-                              slotMinutes:
-                                type: integer
-                                enum:
-                                - 60
-                                description: 固定60分钟
-                              entryGraceMinutes:
-                                type: integer
-                                enum:
-                                - 0
-                                description: 固定0，不支持提前入场
-                              exitGraceMinutes:
-                                type: integer
-                                enum:
-                                - 0
-                                description: 固定0，无免费延迟
+                              version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                              slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                              entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                               overtimePriceCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 金额，单位分
                               overtimeCapCent:
                                 "$ref": "#/components/schemas/Money"
                                 description: 金额，单位分
+                              noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                              noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                              basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                               rounding:
                                 type: string
                                 enum:
@@ -9211,31 +9233,19 @@ paths:
                         type: object
                         description: 下单时冻结的营业/计费规则
                         properties:
-                          version:
-                            type: string
-                            enum:
-                            - v1.0
-                          slotMinutes:
-                            type: integer
-                            enum:
-                            - 60
-                            description: 固定60分钟
-                          entryGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，不支持提前入场
-                          exitGraceMinutes:
-                            type: integer
-                            enum:
-                            - 0
-                            description: 固定0，无免费延迟
+                          version: {"type": "string", "enum": ["v1.0", "v1.1"]}
+                          slotMinutes: {"type": "integer", "enum": [15, 30, 60], "description": "预约时段长度（分钟）"}
+                          entryGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 30, "description": "可提前入场分钟数"}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           overtimePriceCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
                           overtimeCapCent:
                             "$ref": "#/components/schemas/Money"
                             description: 金额，单位分
+                          noShowPenalty: {"type": "integer", "minimum": 1, "maximum": 100, "description": "每次爽约扣分"}
+                          noShowLimit: {"type": "integer", "minimum": 1, "maximum": 30, "description": "30 天内触发限约的爽约次数"}
+                          basePricingMode: {"type": "string", "description": "ACTUAL_MINUTE_V1 按实际使用分钟结算"}
                           rounding:
                             type: string
                             enum:
@@ -14457,24 +14467,20 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitNo:
                         type: string
                         description: 到店业务号
                       merchantId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       storeId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       userId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -14498,30 +14504,20 @@ paths:
                         - MERCHANT_REVIEW
                         - OPEN_CONFIRMED
                         description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                      exitSource:
-                        type:
-                        - string
-                        - 'null'
-                        enum:
-                        - DEVICE
-                        - SELF_CONFIRM
-                        - MERCHANT_REVIEW
-                        - 
-                        description: 离场确认来源
+                      exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
                         pattern: Z$
                       lastOrderId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       usedOrderIds:
                         type: array
                         items:
-                          type: integer
-                          minimum: 1
-                          maximum: 9007199254740991
+                          type: string
+                          pattern: ^[1-9][0-9]{0,18}$
                         description: 本次到店已实际使用的订单，不提前含未来段
                       reviewRequired:
                         type: boolean
@@ -14537,6 +14533,7 @@ paths:
                     - exitAt
                     - entrySource
                     - exitSource
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - lastOrderId
                     - usedOrderIds
@@ -14607,24 +14604,20 @@ paths:
                             type: object
                             properties:
                               id:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               visitNo:
                                 type: string
                                 description: 到店业务号
                               merchantId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               storeId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               userId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               status:
                                 type: string
                                 enum:
@@ -14648,30 +14641,20 @@ paths:
                                 - MERCHANT_REVIEW
                                 - OPEN_CONFIRMED
                                 description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                              exitSource:
-                                type:
-                                - string
-                                - 'null'
-                                enum:
-                                - DEVICE
-                                - SELF_CONFIRM
-                                - MERCHANT_REVIEW
-                                - 
-                                description: 离场确认来源
+                              exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                               authorizedEndAt:
                                 type: string
                                 format: date-time
                                 pattern: Z$
                               lastOrderId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               usedOrderIds:
                                 type: array
                                 items:
-                                  type: integer
-                                  minimum: 1
-                                  maximum: 9007199254740991
+                                  type: string
+                                  pattern: ^[1-9][0-9]{0,18}$
                                 description: 本次到店已实际使用的订单，不提前含未来段
                               reviewRequired:
                                 type: boolean
@@ -14687,6 +14670,7 @@ paths:
                             - exitAt
                             - entrySource
                             - exitSource
+                            - exitGraceMinutes
                             - authorizedEndAt
                             - lastOrderId
                             - usedOrderIds
@@ -14755,24 +14739,20 @@ paths:
                         description: 实际到店记录
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitNo:
                             type: string
                             description: 到店业务号
                           merchantId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           storeId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           userId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           status:
                             type: string
                             enum:
@@ -14796,30 +14776,20 @@ paths:
                             - MERCHANT_REVIEW
                             - OPEN_CONFIRMED
                             description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                          exitSource:
-                            type:
-                            - string
-                            - 'null'
-                            enum:
-                            - DEVICE
-                            - SELF_CONFIRM
-                            - MERCHANT_REVIEW
-                            - 
-                            description: 离场确认来源
+                          exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           authorizedEndAt:
                             type: string
                             format: date-time
                             pattern: Z$
                           lastOrderId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           usedOrderIds:
                             type: array
                             items:
-                              type: integer
-                              minimum: 1
-                              maximum: 9007199254740991
+                              type: string
+                              pattern: ^[1-9][0-9]{0,18}$
                             description: 本次到店已实际使用的订单，不提前含未来段
                           reviewRequired:
                             type: boolean
@@ -14835,6 +14805,7 @@ paths:
                         - exitAt
                         - entrySource
                         - exitSource
+                        - exitGraceMinutes
                         - authorizedEndAt
                         - lastOrderId
                         - usedOrderIds
@@ -14899,24 +14870,20 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitNo:
                         type: string
                         description: 到店业务号
                       merchantId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       storeId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       userId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -14940,30 +14907,20 @@ paths:
                         - MERCHANT_REVIEW
                         - OPEN_CONFIRMED
                         description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                      exitSource:
-                        type:
-                        - string
-                        - 'null'
-                        enum:
-                        - DEVICE
-                        - SELF_CONFIRM
-                        - MERCHANT_REVIEW
-                        - 
-                        description: 离场确认来源
+                      exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
                         pattern: Z$
                       lastOrderId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       usedOrderIds:
                         type: array
                         items:
-                          type: integer
-                          minimum: 1
-                          maximum: 9007199254740991
+                          type: string
+                          pattern: ^[1-9][0-9]{0,18}$
                         description: 本次到店已实际使用的订单，不提前含未来段
                       reviewRequired:
                         type: boolean
@@ -14979,6 +14936,7 @@ paths:
                     - exitAt
                     - entrySource
                     - exitSource
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - lastOrderId
                     - usedOrderIds
@@ -15061,24 +15019,20 @@ paths:
                         description: 实际到店记录
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitNo:
                             type: string
                             description: 到店业务号
                           merchantId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           storeId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           userId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           status:
                             type: string
                             enum:
@@ -15102,30 +15056,20 @@ paths:
                             - MERCHANT_REVIEW
                             - OPEN_CONFIRMED
                             description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                          exitSource:
-                            type:
-                            - string
-                            - 'null'
-                            enum:
-                            - DEVICE
-                            - SELF_CONFIRM
-                            - MERCHANT_REVIEW
-                            - 
-                            description: 离场确认来源
+                          exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           authorizedEndAt:
                             type: string
                             format: date-time
                             pattern: Z$
                           lastOrderId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           usedOrderIds:
                             type: array
                             items:
-                              type: integer
-                              minimum: 1
-                              maximum: 9007199254740991
+                              type: string
+                              pattern: ^[1-9][0-9]{0,18}$
                             description: 本次到店已实际使用的订单，不提前含未来段
                           reviewRequired:
                             type: boolean
@@ -15141,6 +15085,7 @@ paths:
                         - exitAt
                         - entrySource
                         - exitSource
+                        - exitGraceMinutes
                         - authorizedEndAt
                         - lastOrderId
                         - usedOrderIds
@@ -15150,13 +15095,11 @@ paths:
                         description: 当前账单版本
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           version:
                             type: integer
                             minimum: 1
@@ -15182,6 +15125,7 @@ paths:
                             - 'null'
                             format: date-time
                             pattern: Z$
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           authorizedEndAt:
                             type: string
                             format: date-time
@@ -15303,6 +15247,7 @@ paths:
                         - isEstimate
                         - entryAt
                         - exitAt
+                        - exitGraceMinutes
                         - authorizedEndAt
                         - overtimeMinutes
                         - overtimePriceCent
@@ -15404,24 +15349,20 @@ paths:
                             type: object
                             properties:
                               id:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               visitNo:
                                 type: string
                                 description: 到店业务号
                               merchantId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               storeId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               userId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               status:
                                 type: string
                                 enum:
@@ -15445,30 +15386,20 @@ paths:
                                 - MERCHANT_REVIEW
                                 - OPEN_CONFIRMED
                                 description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                              exitSource:
-                                type:
-                                - string
-                                - 'null'
-                                enum:
-                                - DEVICE
-                                - SELF_CONFIRM
-                                - MERCHANT_REVIEW
-                                - 
-                                description: 离场确认来源
+                              exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                              exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                               authorizedEndAt:
                                 type: string
                                 format: date-time
                                 pattern: Z$
                               lastOrderId:
-                                type: integer
-                                minimum: 1
-                                maximum: 9007199254740991
+                                type: string
+                                pattern: ^[1-9][0-9]{0,18}$
                               usedOrderIds:
                                 type: array
                                 items:
-                                  type: integer
-                                  minimum: 1
-                                  maximum: 9007199254740991
+                                  type: string
+                                  pattern: ^[1-9][0-9]{0,18}$
                                 description: 本次到店已实际使用的订单，不提前含未来段
                               reviewRequired:
                                 type: boolean
@@ -15484,6 +15415,7 @@ paths:
                             - exitAt
                             - entrySource
                             - exitSource
+                            - exitGraceMinutes
                             - authorizedEndAt
                             - lastOrderId
                             - usedOrderIds
@@ -15551,9 +15483,8 @@ paths:
                     type: object
                     properties:
                       orderId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       authorizedEndAt:
                         type: string
                         format: date-time
@@ -15565,17 +15496,14 @@ paths:
                           type: object
                           properties:
                             id:
-                              type: integer
-                              minimum: 1
-                              maximum: 9007199254740991
+                              type: string
+                              pattern: ^[1-9][0-9]{0,18}$
                             deviceId:
-                              type: integer
-                              minimum: 1
-                              maximum: 9007199254740991
+                              type: string
+                              pattern: ^[1-9][0-9]{0,18}$
                             userId:
-                              type: integer
-                              minimum: 1
-                              maximum: 9007199254740991
+                              type: string
+                              pattern: ^[1-9][0-9]{0,18}$
                             credentialType:
                               type: string
                               enum:
@@ -15612,9 +15540,8 @@ paths:
                                 type: object
                                 properties:
                                   id:
-                                    type: integer
-                                    minimum: 1
-                                    maximum: 9007199254740991
+                                    type: string
+                                    pattern: ^[1-9][0-9]{0,18}$
                                   generation:
                                     type: integer
                                     minimum: 1
@@ -15632,9 +15559,8 @@ paths:
                                   basisOrderIds:
                                     type: array
                                     items:
-                                      type: integer
-                                      minimum: 1
-                                      maximum: 9007199254740991
+                                      type: string
+                                      pattern: ^[1-9][0-9]{0,18}$
                                     description: 生成权限窗口的订单解释快照
                                 required:
                                 - id
@@ -15664,6 +15590,9 @@ paths:
                           - windows
                           - lastError
                           - provider
+                      accessStartsAt: {"type": ["string", "null"], "format": "date-time"}
+                      servicePhone: {"type": ["string", "null"]}
+                      pauseReason: {"type": ["string", "null"]}
                       studioPasswordAvailable: {type: boolean, description: 当前订单存在可用且未使用的模拟门锁密码}
                       canRequestOpen:
                         type: boolean
@@ -15692,11 +15621,12 @@ paths:
                     - orderId
                     - authorizedEndAt
                     - credentials
+                    - accessStartsAt
+                    - servicePhone
+                    - pauseReason
+                    - studioPasswordAvailable
                     - canRequestOpen
                     - unavailableReason
-                    - entryAvailableFromAt
-                    - miniAppAccessStatus
-                    - defaultEntryAvailable
         '400':
           "$ref": "#/components/responses/Err400"
         '401':
@@ -15873,24 +15803,20 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitNo:
                         type: string
                         description: 到店业务号
                       merchantId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       storeId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       userId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -15914,30 +15840,20 @@ paths:
                         - MERCHANT_REVIEW
                         - OPEN_CONFIRMED
                         description: OPEN_CONFIRMED 表示可靠开门确认触发计费，不是物理穿门证据。
-                      exitSource:
-                        type:
-                        - string
-                        - 'null'
-                        enum:
-                        - DEVICE
-                        - SELF_CONFIRM
-                        - MERCHANT_REVIEW
-                        - 
-                        description: 离场确认来源
+                      exitSource: {"type": ["string", "null"], "enum": ["DEVICE", "SELF_CONFIRM", "CAMERA_INFERRED", "MERCHANT_REVIEW", null]}
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
                         pattern: Z$
                       lastOrderId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       usedOrderIds:
                         type: array
                         items:
-                          type: integer
-                          minimum: 1
-                          maximum: 9007199254740991
+                          type: string
+                          pattern: ^[1-9][0-9]{0,18}$
                         description: 本次到店已实际使用的订单，不提前含未来段
                       reviewRequired:
                         type: boolean
@@ -15953,6 +15869,7 @@ paths:
                     - exitAt
                     - entrySource
                     - exitSource
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - lastOrderId
                     - usedOrderIds
@@ -16022,13 +15939,11 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       version:
                         type: integer
                         minimum: 1
@@ -16054,6 +15969,7 @@ paths:
                         - 'null'
                         format: date-time
                         pattern: Z$
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
@@ -16175,6 +16091,7 @@ paths:
                     - isEstimate
                     - entryAt
                     - exitAt
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - overtimeMinutes
                     - overtimePriceCent
@@ -16269,13 +16186,11 @@ paths:
                         description: 当前账单版本
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitId:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           version:
                             type: integer
                             minimum: 1
@@ -16301,6 +16216,7 @@ paths:
                             - 'null'
                             format: date-time
                             pattern: Z$
+                          exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                           authorizedEndAt:
                             type: string
                             format: date-time
@@ -16350,6 +16266,7 @@ paths:
                         - isEstimate
                         - entryAt
                         - exitAt
+                        - exitGraceMinutes
                         - authorizedEndAt
                         - overtimeMinutes
                         - overtimePriceCent
@@ -16479,13 +16396,11 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       version:
                         type: integer
                         minimum: 1
@@ -16511,6 +16426,7 @@ paths:
                         - 'null'
                         format: date-time
                         pattern: Z$
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
@@ -16632,6 +16548,7 @@ paths:
                     - isEstimate
                     - entryAt
                     - exitAt
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - overtimeMinutes
                     - overtimePriceCent
@@ -17543,13 +17460,11 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       version:
                         type: integer
                         minimum: 1
@@ -17575,6 +17490,7 @@ paths:
                         - 'null'
                         format: date-time
                         pattern: Z$
+                      exitGraceMinutes: {"type": "integer", "minimum": 0, "maximum": 60, "description": "结束后不计超时费的分钟数"}
                       authorizedEndAt:
                         type: string
                         format: date-time
@@ -17696,6 +17612,7 @@ paths:
                     - isEstimate
                     - entryAt
                     - exitAt
+                    - exitGraceMinutes
                     - authorizedEndAt
                     - overtimeMinutes
                     - overtimePriceCent
@@ -18777,30 +18694,26 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       category:
                         type: string
                         description: 待办类别
                       storeId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       orderId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -18818,26 +18731,23 @@ paths:
                         description: 脱敏摘要，不含完整原始报文
                       userId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       memberCardId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolution:
                         type:
                         - string
                         - 'null'
                       resolvedBy:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolvedAt:
                         type:
                         - string
@@ -18845,6 +18755,8 @@ paths:
                         format: date-time
                         pattern: Z$
                         description: 时间点，ISO 8601带时区
+                      suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                      settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                       evidenceSummary:
                         type: string
                         description: 白名单脱敏证据及时间可信性
@@ -18879,9 +18791,10 @@ paths:
                     - resolution
                     - resolvedBy
                     - resolvedAt
+                    - suggestedExitAt
+                    - settlementVersion
                     - evidenceSummary
                     - updatedAt
-                    - assignmentTarget
                     - assigneeId
                 required:
                 - code
@@ -18972,30 +18885,26 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       category:
                         type: string
                         description: 待办类别
                       storeId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       orderId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -19013,26 +18922,23 @@ paths:
                         description: 脱敏摘要，不含完整原始报文
                       userId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       memberCardId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolution:
                         type:
                         - string
                         - 'null'
                       resolvedBy:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolvedAt:
                         type:
                         - string
@@ -19040,6 +18946,8 @@ paths:
                         format: date-time
                         pattern: Z$
                         description: 时间点，ISO 8601带时区
+                      suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                      settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                       evidenceSummary:
                         type: string
                         description: 白名单脱敏证据及时间可信性
@@ -19062,6 +18970,8 @@ paths:
                     - resolution
                     - resolvedBy
                     - resolvedAt
+                    - suggestedExitAt
+                    - settlementVersion
                     - evidenceSummary
                     - updatedAt
                 required:
@@ -19175,30 +19085,26 @@ paths:
                         type: object
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           category:
                             type: string
                             description: 待办类别
                           storeId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           orderId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           status:
                             type: string
                             enum:
@@ -19216,26 +19122,23 @@ paths:
                             description: 脱敏摘要，不含完整原始报文
                           userId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           memberCardId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           resolution:
                             type:
                             - string
                             - 'null'
                           resolvedBy:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           resolvedAt:
                             type:
                             - string
@@ -19243,6 +19146,8 @@ paths:
                             format: date-time
                             pattern: Z$
                             description: 时间点，ISO 8601带时区
+                          suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                          settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                           evidenceSummary:
                             type: string
                             description: 白名单脱敏证据及时间可信性
@@ -19265,6 +19170,8 @@ paths:
                         - resolution
                         - resolvedBy
                         - resolvedAt
+                        - suggestedExitAt
+                        - settlementVersion
                         - evidenceSummary
                         - updatedAt
                       visitId:
@@ -19394,30 +19301,26 @@ paths:
                         type: object
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           category:
                             type: string
                             description: 待办类别
                           storeId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           orderId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           visitId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           status:
                             type: string
                             enum:
@@ -19435,26 +19338,23 @@ paths:
                             description: 脱敏摘要，不含完整原始报文
                           userId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           memberCardId:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           resolution:
                             type:
                             - string
                             - 'null'
                           resolvedBy:
                             type:
-                            - integer
+                            - string
                             - 'null'
-                            minimum: 1
-                            maximum: 9007199254740991
+                            pattern: ^[1-9][0-9]{0,18}$
                           resolvedAt:
                             type:
                             - string
@@ -19462,6 +19362,8 @@ paths:
                             format: date-time
                             pattern: Z$
                             description: 时间点，ISO 8601带时区
+                          suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                          settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                           evidenceSummary:
                             type: string
                             description: 白名单脱敏证据及时间可信性
@@ -19484,6 +19386,8 @@ paths:
                         - resolution
                         - resolvedBy
                         - resolvedAt
+                        - suggestedExitAt
+                        - settlementVersion
                         - evidenceSummary
                         - updatedAt
                       visitId:
@@ -19604,30 +19508,26 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       category:
                         type: string
                         description: 待办类别
                       storeId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       orderId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -19645,26 +19545,23 @@ paths:
                         description: 脱敏摘要，不含完整原始报文
                       userId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       memberCardId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolution:
                         type:
                         - string
                         - 'null'
                       resolvedBy:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolvedAt:
                         type:
                         - string
@@ -19672,6 +19569,8 @@ paths:
                         format: date-time
                         pattern: Z$
                         description: 时间点，ISO 8601带时区
+                      suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                      settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                       evidenceSummary:
                         type: string
                         description: 白名单脱敏证据及时间可信性
@@ -19694,6 +19593,8 @@ paths:
                     - resolution
                     - resolvedBy
                     - resolvedAt
+                    - suggestedExitAt
+                    - settlementVersion
                     - evidenceSummary
                     - updatedAt
                 required:
@@ -19791,30 +19692,26 @@ paths:
                     type: object
                     properties:
                       id:
-                        type: integer
-                        minimum: 1
-                        maximum: 9007199254740991
+                        type: string
+                        pattern: ^[1-9][0-9]{0,18}$
                       category:
                         type: string
                         description: 待办类别
                       storeId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       orderId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       visitId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       status:
                         type: string
                         enum:
@@ -19832,26 +19729,23 @@ paths:
                         description: 脱敏摘要，不含完整原始报文
                       userId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       memberCardId:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolution:
                         type:
                         - string
                         - 'null'
                       resolvedBy:
                         type:
-                        - integer
+                        - string
                         - 'null'
-                        minimum: 1
-                        maximum: 9007199254740991
+                        pattern: ^[1-9][0-9]{0,18}$
                       resolvedAt:
                         type:
                         - string
@@ -19859,6 +19753,8 @@ paths:
                         format: date-time
                         pattern: Z$
                         description: 时间点，ISO 8601带时区
+                      suggestedExitAt: {"type": ["string", "null"], "format": "date-time"}
+                      settlementVersion: {"type": ["integer", "null"], "minimum": 1}
                       evidenceSummary:
                         type: string
                         description: 白名单脱敏证据及时间可信性
@@ -19881,6 +19777,8 @@ paths:
                     - resolution
                     - resolvedBy
                     - resolvedAt
+                    - suggestedExitAt
+                    - settlementVersion
                     - evidenceSummary
                     - updatedAt
                 required:
@@ -21304,9 +21202,8 @@ paths:
                         type: object
                         properties:
                           id:
-                            type: integer
-                            minimum: 1
-                            maximum: 9007199254740991
+                            type: string
+                            pattern: ^[1-9][0-9]{0,18}$
                           nickname:
                             type:
                             - string

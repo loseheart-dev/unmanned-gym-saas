@@ -56,6 +56,14 @@ app:
   wechat:
     app-id: ${WECHAT_APP_ID:}
     app-secret: ${WECHAT_APP_SECRET:}
+    reminders:
+      enabled: ${WECHAT_REMINDERS_ENABLED:false}
+      state: ${WECHAT_REMINDERS_STATE:trial}
+      # 分别按微信模板实际字段填写，例如 thing1=store,time2=time,thing3=note。
+      entry-id: ${WECHAT_REMINDER_ENTRY_ID:}
+      entry-fields: ${WECHAT_REMINDER_ENTRY_FIELDS:}
+      end-id: ${WECHAT_REMINDER_END_ID:}
+      end-fields: ${WECHAT_REMINDER_END_FIELDS:}
     phone-cipher-key: ${PHONE_CIPHER_KEY:}
 
 mybatis-plus:
