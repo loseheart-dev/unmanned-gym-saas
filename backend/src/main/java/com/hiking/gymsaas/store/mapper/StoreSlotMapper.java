@@ -23,8 +23,9 @@ public interface StoreSlotMapper extends BaseMapper<StoreSlot> {
     @Select("SELECT * FROM store_slot WHERE store_id = #{storeId} AND start_at > #{now} AND reserved_count = 0")
     List<StoreSlot> futureUnsold(@Param("storeId") long storeId, @Param("now") LocalDateTime now);
 
-    @Select("SELECT * FROM store_slot WHERE store_id = #{storeId} AND start_at > #{now} "
-            + "AND reserved_count > 0 ORDER BY start_at")
+    // The current occupied slot also blocks a finer grid from selling its second half twice.
+    @Select("SELECT * FROM store_slot WHERE store_id = #{storeId} AND end_at > #{now} "
+            + "AND reserved_count > 0 ORDER BY start_at, id")
     List<StoreSlot> futureCommitted(@Param("storeId") long storeId, @Param("now") LocalDateTime now);
 
     @Select("SELECT COALESCE(MAX(reserved_count),0) FROM store_slot "
@@ -50,7 +51,7 @@ public interface StoreSlotMapper extends BaseMapper<StoreSlot> {
     int reopenUnsold(@Param("storeId") long storeId, @Param("slotId") long slotId,
                      @Param("now") LocalDateTime now);
 
-    /** 时段生成：唯一键防重，重复静默忽略；只补完整小时段，已存在的人工覆盖（4.15）不被覆盖。 */
+    /** 时段生成：唯一键防重，重复静默忽略；只补完整时段，已存在的人工覆盖（4.15）不被覆盖。 */
     @Insert("INSERT INTO store_slot(merchant_id, store_id, start_at, end_at, capacity, reserved_count, "
             + "price_cent, status) VALUES(#{merchantId}, #{storeId}, #{startAt}, #{endAt}, #{capacity}, 0, "
             + "#{priceCent}, 'OPEN') ON CONFLICT DO NOTHING")

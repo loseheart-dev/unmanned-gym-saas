@@ -33,13 +33,13 @@ public interface PublicStoreMapper {
             typeHandler = JacksonTypeHandler.class))
     @Select("SELECT id, merchant_id, name, address, latitude, longitude, description, images, open_time, "
             + "close_time, is_24h, ends_next_day, capacity, slot_price_cent, overtime_price_cent, "
-            + "overtime_cap_cent, status, admission_paused, pause_reason FROM store WHERE id = #{id}")
+            + "overtime_cap_cent, status, admission_paused, pause_reason, slot_minutes, entry_grace_minutes, exit_grace_minutes FROM store WHERE id = #{id}")
     Store store(long id);
 
     @ResultMap("publicStoreRow")
     @Select("<script>SELECT id, merchant_id, name, address, latitude, longitude, description, images, "
             + "open_time, close_time, is_24h, ends_next_day, capacity, slot_price_cent, overtime_price_cent, "
-            + "overtime_cap_cent, status, admission_paused, pause_reason FROM store WHERE id IN "
+            + "overtime_cap_cent, status, admission_paused, pause_reason, slot_minutes, entry_grace_minutes, exit_grace_minutes FROM store WHERE id IN "
             + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> ORDER BY id</script>")
     List<Store> storesByIds(@Param("ids") List<Long> ids);
 
@@ -51,10 +51,22 @@ public interface PublicStoreMapper {
     MerchantStatus merchant(long id);
 
     @Select("SELECT id, store_id, start_at, end_at, capacity, reserved_count, price_cent, status "
-            + "FROM store_slot WHERE store_id = #{storeId} AND start_at >= #{from} AND start_at < #{to} "
+            + "FROM store_slot WHERE store_id = #{storeId} AND NOT closed_by_rule AND start_at >= #{from} AND start_at < #{to} "
             + "ORDER BY start_at")
     List<StoreSlot> slots(@Param("storeId") long storeId, @Param("from") LocalDateTime from,
                           @Param("to") LocalDateTime to);
+
+    // Only visit state changes headcount. Sensor alarms and reserved slots are not arrivals.
+    @Select("""
+        <script>
+        SELECT store_id, count(*) AS occupants FROM visit_session
+        WHERE status='IN_STORE' AND store_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        GROUP BY store_id
+        </script>
+        """)
+    List<Occupancy> occupancy(@Param("ids") List<Long> ids);
+    record Occupancy(long storeId, long occupants) { }
 
     /** 公开只读视图：商家名与启用状态。 */
     record MerchantStatus(Long id, String name, String status) { }

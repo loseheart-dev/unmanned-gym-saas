@@ -11,6 +11,7 @@ GRANT SELECT, INSERT, UPDATE ON store_slot TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON card_product TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON member_card TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON booking_order TO gym_app;
+GRANT SELECT, INSERT, UPDATE ON booking_reminder TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON visit_session TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON visit_order TO gym_app;
 GRANT SELECT, INSERT, UPDATE ON visit_settlement TO gym_app;

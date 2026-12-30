@@ -14,16 +14,22 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 规则计划的纯函数：完整小时段起点、营业窗口覆盖判断、预览摘要。
+ * 规则计划的纯函数：完整时段起点、营业窗口覆盖判断、预览摘要。
  *
  * <p>与 StoreRules 拆分只是为了不让已有文件变大；同样可单测、无副作用。
  */
 public final class StoreRulePlanner {
     private StoreRulePlanner() { }
 
-    /** 该业务日按营业规则可生成的完整 60 分钟段起点（业务时区）。 */
+    /** 该业务日按营业规则可生成的完整时段起点（业务时区）。 */
     public static List<LocalDateTime> starts(LocalTime open, LocalTime close, boolean is24h,
                                              boolean endsNextDay, LocalDate date) {
+        return starts(open, close, is24h, endsNextDay, date, StoreRules.SLOT_MINUTES);
+    }
+
+    public static List<LocalDateTime> starts(LocalTime open, LocalTime close, boolean is24h,
+                                             boolean endsNextDay, LocalDate date, int minutes) {
+        if (minutes <= 0) throw new IllegalArgumentException("Invalid slot length");
         LocalDateTime windowStart;
         LocalDateTime windowEnd;
         if (is24h) {
@@ -36,9 +42,9 @@ public final class StoreRulePlanner {
         }
         List<LocalDateTime> starts = new ArrayList<>();
         LocalDateTime cursor = windowStart;
-        while (!cursor.plusMinutes(StoreRules.SLOT_MINUTES).isAfter(windowEnd)) {
+        while (!cursor.plusMinutes(minutes).isAfter(windowEnd)) {
             starts.add(cursor);
-            cursor = cursor.plusMinutes(StoreRules.SLOT_MINUTES);
+            cursor = cursor.plusMinutes(minutes);
         }
         return starts;
     }
@@ -64,6 +70,17 @@ public final class StoreRulePlanner {
                 ? LocalDateTime.of(businessDay.plusDays(1), close)
                 : LocalDateTime.of(businessDay, close);
         return !start.isBefore(windowStart) && !end.isAfter(windowEnd);
+    }
+
+    public static boolean aligned(LocalTime open, LocalTime close, boolean is24h, boolean endsNextDay,
+                                  int minutes, StoreSlot slot) {
+        LocalDateTime start = slot.getStartAt();
+        if (!start.plusMinutes(minutes).equals(slot.getEndAt())
+                || !covered(open, close, is24h, endsNextDay, start, slot.getEndAt())) return false;
+        var local = business(start);
+        var anchor = local.toLocalDate().atTime(is24h ? LocalTime.MIDNIGHT : open);
+        if (local.isBefore(anchor)) anchor = anchor.minusDays(1);
+        return Duration.between(anchor, local).toNanos() % Duration.ofMinutes(minutes).toNanos() == 0;
     }
 
     /** 预览摘要：方案 + 当前承诺量（已售时段的 id/时间/占用）+ 商家与门店。 */

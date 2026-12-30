@@ -95,6 +95,9 @@ public class StoreServiceImpl implements StoreService {
                     store.setIs24h(Boolean.TRUE.equals(input.is24h()));
                     store.setEndsNextDay(Boolean.TRUE.equals(input.endsNextDay()));
                     store.setCapacity(input.capacity());
+                    input.resolve(null).populate(store);
+                    if (StoreRules.windowMinutes(input.openTime(), input.closeTime(), input.is24h(), input.endsNextDay())
+                            < store.getSlotMinutes()) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
                     store.setSlotPriceCent(input.slotPriceCent());
                     store.setOvertimePriceCent(input.overtimePriceCent());
                     store.setOvertimeCapCent(input.overtimeCapCent());
@@ -219,17 +222,7 @@ public class StoreServiceImpl implements StoreService {
     }
 
     private StoreViews.AdminStore view(Store store) {
-        return new StoreViews.AdminStore(store.getId().toString(), store.getName(), store.getAddress(),
-                StoreRules.decimal(store.getLatitude()), StoreRules.decimal(store.getLongitude()),
-                store.getDescription(), store.getImages() == null ? List.of() : store.getImages(),
-                StoreRules.time(store.getOpenTime()), StoreRules.time(store.getCloseTime()),
-                Boolean.TRUE.equals(store.getIs24h()), Boolean.TRUE.equals(store.getEndsNextDay()),
-                store.getCapacity() == null ? 0 : store.getCapacity(),
-                store.getSlotPriceCent() == null ? 0 : store.getSlotPriceCent(),
-                store.getOvertimePriceCent() == null ? 0 : store.getOvertimePriceCent(),
-                store.getOvertimeCapCent() == null ? 0 : store.getOvertimeCapCent(),
-                store.getStatus(), Boolean.TRUE.equals(store.getAdmissionPaused()), store.getPauseReason(),
-                StoreRules.etag(store));
+        return com.hiking.gymsaas.store.service.StoreSupport.view(store);
     }
 
     private String requireReason(JsonNode body) {

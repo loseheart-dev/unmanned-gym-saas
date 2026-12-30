@@ -23,6 +23,10 @@
         <dependency><groupId>org.springframework.security</groupId><artifactId>spring-security-test</artifactId><scope>test</scope></dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource><directory>../admin-web/dist</directory><targetPath>static</targetPath></resource>
+        </resources>
         <testResources>
             <testResource><directory>src/test/resources</directory></testResource>
             <testResource><directory>../database</directory><includes><include>schema.sql</include></includes></testResource>

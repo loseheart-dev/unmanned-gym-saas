@@ -57,7 +57,7 @@ public class StoreSlotServiceImpl implements StoreSlotService {
         return idempotency.execute("generateStoreSlots", "POST",
                 "/api/v1/admin/stores/" + id + "/slot-generation", key, input,
                 StoreRuleViews.Accepted.class, () -> {
-                    var store = stores.selectById(id);
+                    var store = stores.lock(id);
                     if (store == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     int inserted = generation.generate(store, LocalDateTime.now(ZoneOffset.UTC));
                     audit.append(merchantId, "STORE_SLOTS_GENERATED", "STORE", id, input.reason(),
@@ -76,10 +76,15 @@ public class StoreSlotServiceImpl implements StoreSlotService {
         return idempotency.execute("adjustStoreSlot", "PATCH",
                 "/api/v1/admin/stores/" + id + "/slots/" + slotPrimaryKey, key, input,
                 StoreViews.AdminSlot.class, () -> {
+                    var store = stores.lock(id);
+                    if (store == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     StoreSlot slot = slots.lock(slotPrimaryKey, id);
                     if (slot == null || !slot.getStoreId().equals(id)) {
                         throw new BusinessException(ErrorCode.NOT_FOUND);
                     }
+                    if ("OPEN".equals(input.status()) && !com.hiking.gymsaas.store.service.StoreRulePlanner.aligned(
+                            store.getOpenTime(), store.getCloseTime(), store.getIs24h(), store.getEndsNextDay(),
+                            store.getSlotMinutes(), slot)) throw new BusinessException(ErrorCode.RULE_CONFLICT);
                     // 逐项 etag：只由可写配置字段（capacity/price/status）生成
                     ConfigurationEtags.requireMatch(ifMatch, StoreRules.slotEtag(slot));
                     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -99,8 +104,6 @@ public class StoreSlotServiceImpl implements StoreSlotService {
                                     "beforePriceCent", slot.getPriceCent(), "afterPriceCent", input.priceCent(),
                                     "beforeStatus", slot.getStatus(), "afterStatus", input.status()));
                     StoreSlot updated = slots.selectById(slotPrimaryKey);
-                    var store = stores.selectById(id);
-                    if (store == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     // 与 4.13/下单一致：门店状态、暂停准入、时段状态共同决定 bookable
                     var state = StoreRules.slotState(updated, store.getStatus(),
                             Boolean.TRUE.equals(store.getAdmissionPaused()), now);

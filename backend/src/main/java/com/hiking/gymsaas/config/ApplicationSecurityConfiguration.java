@@ -29,7 +29,8 @@ public class ApplicationSecurityConfiguration {
                 .logout(c -> c.disable()).requestCache(c -> c.disable())
                 .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/camera-models/**").permitAll()
+                        .requestMatchers("/health", "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/simulator/**").access((authn, context) -> {
                             var protocol = simulator.getIfAvailable();
                             var request = context.getRequest();

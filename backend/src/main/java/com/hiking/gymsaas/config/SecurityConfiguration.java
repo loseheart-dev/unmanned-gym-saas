@@ -35,7 +35,7 @@ public class SecurityConfiguration {
                 .requestCache(cache -> cache.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers("/health", "/actuator/health").permitAll()
                         // Do not expose placeholder business routes before JWT and account checks exist.
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

@@ -27,7 +27,7 @@ public interface StoreMapper extends BaseMapper<Store> {
                     typeHandler = JacksonTypeHandler.class)})
     Store lock(long id);
 
-    @Select("SELECT * FROM store_slot WHERE store_id = #{storeId} AND start_at >= #{from} AND start_at < #{to} "
+    @Select("SELECT * FROM store_slot WHERE store_id = #{storeId} AND NOT closed_by_rule AND start_at >= #{from} AND start_at < #{to} "
             + "ORDER BY start_at")
     List<StoreSlot> slots(@Param("storeId") long storeId, @Param("from") LocalDateTime from,
                           @Param("to") LocalDateTime to);

@@ -75,7 +75,7 @@ public final class StoreRules {
                 String.valueOf(store.getCapacity()), String.valueOf(store.getSlotPriceCent()),
                 String.valueOf(store.getOvertimePriceCent()), String.valueOf(store.getOvertimeCapCent()),
                 nullSafe(store.getCapacitySchedule() == null ? "[]" : store.getCapacitySchedule().toString()),
-                nullSafe(store.getStatus()), String.valueOf(store.getAdmissionPaused())));
+                StorePolicy.of(store).toString(), nullSafe(store.getStatus()), String.valueOf(store.getAdmissionPaused())));
     }
 
     /** 单个时段的配置 ETag；不含 reservedCount 的日常变化。 */
@@ -119,7 +119,7 @@ public final class StoreRules {
         return today().plusDays(BOOKING_DAYS - 1);
     }
 
-    /** 每日营业窗口总分钟数（用于预览的不足一小时尾段）。 */
+    /** 每日营业窗口总分钟数（用于预览的不足一个时段的尾段）。 */
     public static int windowMinutes(LocalTime open, LocalTime close, boolean is24h, boolean endsNextDay) {
         if (is24h) return 24 * 60;
         int minutes = endsNextDay

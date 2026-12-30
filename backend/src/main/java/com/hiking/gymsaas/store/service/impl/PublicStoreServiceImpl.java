@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>匿名请求没有租户上下文，全部查询走显式忽略商家隔离的只读 Mapper，
  * 并自行约束"启用商家 + OPEN 门店"；停用商家或不可见门店一律 404。
- * 访问量、设备来源在相应模块实现前明确返回 UNKNOWN，不伪造估计值。
+ * 在场数按同一页门店的未离场到店记录一次汇总。
  */
 @Service
 @Profile("!bootstrap")
@@ -48,9 +48,10 @@ public class PublicStoreServiceImpl implements PublicStoreService {
                 .filter(merchant -> "ACTIVE".equals(merchant.status()))
                 .collect(Collectors.toMap(PublicStoreMapper.MerchantStatus::id,
                         PublicStoreMapper.MerchantStatus::name));
+        var occupancy = occupancy(ids);
         List<StoreViews.PublicStoreItem> items = stores.stream()
                 .filter(store -> merchantNames.containsKey(store.getMerchantId()))
-                .map(store -> item(store, merchantNames.get(store.getMerchantId())))
+                .map(store -> item(store, merchantNames.get(store.getMerchantId()), occupancy.getOrDefault(store.getId(), 0L)))
                 .toList();
         return new PageResult<>(query.getPage(), query.getPageSize(), total, items);
     }
@@ -59,13 +60,14 @@ public class PublicStoreServiceImpl implements PublicStoreService {
     public StoreViews.PublicStoreDetail detail(String storeId) {
         var store = visibleStore(com.hiking.gymsaas.common.util.Ids.parse(storeId));
         var merchant = mapper.merchant(store.getMerchantId());
-        return new StoreViews.PublicStoreDetail(item(store, merchant.name()), store.getDescription(),
+        long count = occupancy(List.of(store.getId())).getOrDefault(store.getId(), 0L);
+        return new StoreViews.PublicStoreDetail(item(store, merchant.name(), count), store.getDescription(),
                 store.getImages() == null ? List.of() : store.getImages(), store.getLatitude(),
                 store.getLongitude(), StoreRules.time(store.getOpenTime()), StoreRules.time(store.getCloseTime()),
                 Boolean.TRUE.equals(store.getIs24h()), Boolean.TRUE.equals(store.getEndsNextDay()),
-                StoreRules.TIMEZONE, StoreRules.SLOT_MINUTES, StoreRules.BOOKING_DAYS,
+                StoreRules.TIMEZONE, store.getSlotMinutes(), StoreRules.BOOKING_DAYS,
                 store.getOvertimePriceCent(), store.getOvertimeCapCent(),
-                Boolean.TRUE.equals(store.getAdmissionPaused()), store.getPauseReason(), 0, 0);
+                Boolean.TRUE.equals(store.getAdmissionPaused()), store.getPauseReason(), store.getEntryGraceMinutes(), store.getExitGraceMinutes());
     }
 
     @Override
@@ -105,10 +107,16 @@ public class PublicStoreServiceImpl implements PublicStoreService {
         return store;
     }
 
-    private StoreViews.PublicStoreItem item(Store store, String merchantName) {
+    private Map<Long, Long> occupancy(List<Long> ids) {
+        return mapper.occupancy(ids).stream().collect(Collectors.toMap(
+                PublicStoreMapper.Occupancy::storeId, PublicStoreMapper.Occupancy::occupants));
+    }
+
+    private StoreViews.PublicStoreItem item(Store store, String merchantName, long count) {
         return new StoreViews.PublicStoreItem(store.getId().toString(), store.getMerchantId().toString(),
                 merchantName, store.getName(), store.getAddress(), store.getStatus(),
-                store.getSlotPriceCent() == null ? 0 : store.getSlotPriceCent(), null, "UNKNOWN", "UNKNOWN");
+                store.getSlotPriceCent() == null ? 0 : store.getSlotPriceCent(), count, "CONFIRMED_RECORDS", "UNKNOWN",
+                store.getCapacity(), Math.max(0L, store.getCapacity() - count));
     }
 
     private LocalDate parseDate(String raw) {
