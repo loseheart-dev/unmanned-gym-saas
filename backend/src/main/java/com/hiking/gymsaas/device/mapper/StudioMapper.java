@@ -8,7 +8,8 @@ import java.util.List;
 @InterceptorIgnore(tenantLine = "true")
 public interface StudioMapper {
     record Gate(String id, String name, String scanCode, String onlineStatus) {}
-    record Snapshot(int occupants, boolean opened, boolean lit, int alarms, boolean automatic) {}
+    record Snapshot(int occupants, boolean opened, boolean lit, int alarms, boolean automatic, int quietSeconds, int lightOffDelaySeconds,
+                    boolean lightHeldForReview) {}
 
     @Select("""
         SELECT CAST(id AS TEXT), name, scan_code, online_status FROM device
@@ -32,7 +33,9 @@ public interface StudioMapper {
           (SELECT COUNT(*) FROM device_event WHERE store_id=s.id AND event_type='HUMAN_ALARM'
             AND occurred_at>=LOCALTIMESTAMP(3)-INTERVAL '1 HOUR') alarms,
           s.light_mode='AUTO' AND EXISTS(SELECT 1 FROM device WHERE store_id=s.id AND device_type='LIGHT'
-            AND provider='MOCK' AND status='ACTIVE' AND mock_scenario='SUCCESS') automatic
+            AND provider='MOCK' AND status='ACTIVE' AND mock_scenario='SUCCESS') automatic,
+          s.quiet_seconds, s.light_off_delay_seconds,
+          EXISTS(SELECT 1 FROM visit_session v WHERE v.store_id=s.id AND v.review_required) light_held_for_review
         FROM store s WHERE s.id=#{store} AND s.merchant_id=#{merchant}
         """)
     Snapshot snapshot(long merchant, long store, long gate);
@@ -95,10 +98,6 @@ public interface StudioMapper {
           (SELECT 1 FROM device WHERE store_id=#{store} AND provider<>'MOCK' AND status='ACTIVE')
         """)
     int observe(long merchant, long store, boolean person);
-
-    default int off(long merchant, long store) {
-        return switchLight(merchant, store, false);
-    }
 
     @Insert("""
         INSERT INTO device_operation(merchant_id,store_id,device_id,operation_no,action,generation,

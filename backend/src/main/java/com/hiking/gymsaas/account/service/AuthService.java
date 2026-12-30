@@ -11,6 +11,7 @@ public interface AuthService {
     AuthViews.MyProfile customerMe();
     AuthViews.MyProfile updateProfile(String key, AuthRequests.ProfileUpdate request);
     AuthViews.CustomerProfile renameCustomer(String key, AuthRequests.Nickname request);
+    AuthViews.BindingChallenge issueBindingCode(AuthRequests.BindingNumber request);
     AuthViews.CustomerProfile bindPhone(String key, AuthRequests.PhoneBinding request);
     AuthViews.CustomerProfile unbindPhone(String key);
     AuthViews.PhoneChallenge phoneChallenge(AuthRequests.PhoneChallenge request, String key,

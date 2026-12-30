@@ -1,4 +1,6 @@
 <script setup>
+import ColumnBands from './ColumnBands.vue'
+import RecordTable from './RecordTable.vue'
 import {ref,computed,inject,watch,nextTick,onBeforeUnmount,onMounted,shallowRef} from 'vue'
 import {Store,ChevronRight,ChevronDown,CalendarDays,Wallet,Activity,Users,ListChecks,Info,Moon,Sun,Bell} from '@lucide/vue'
 import {route} from './api.js'
@@ -173,16 +175,15 @@ onBeforeUnmount(()=>{
      </div>
      <section class="panel table-panel">
       <div class="between"><h2>今日门店运营</h2><a href="#reports/insights" class="link">经营分析<ChevronRight :size="18"/></a></div>
-      <table><thead><tr><th>门店</th><th>在场 / 容量</th><th>到店人次</th><th>收款</th><th>退款</th><th>净额</th><th>待办</th></tr></thead>
-       <tbody><tr v-for="r in report.rows" :key="r.id">
-        <td><button class="row tight shopname plain" @click="store=r.id">{{shop(r.id)}}<ChevronRight :size="18"/></button></td>
-        <td><div class="row align-end"><span v-if="shopCapacity(r.id)" class="meter"><i :style="{width:Math.min(100,r.confirmedInStoreCount/shopCapacity(r.id)*100)+'%'}"/></span>{{r.unknownOccupancyStoreCount?'未知':r.confirmedInStoreCount}} <span class="dim">/ {{shopCapacity(r.id)??'—'}}</span></div></td>
-        <td>{{r.visits}}</td><td>{{money(r.receiptCent)}}</td><td>{{money(r.refundCent)}}</td>
-        <td><button :disabled="!canOpen" :class="{plain:canOpen,neg:r.netReceiptCent<0}" @click="ledger(today,r.id)">{{money(r.netReceiptCent)}}</button></td>
-        <td><button v-if="canReview&&r.openReviewCount&&!issueError&&!loadingIssues" class="link accent" @click="showTasks(r.id)">{{r.openReviewCount}} 项<ChevronRight :size="18"/></button><template v-else>{{r.openReviewCount}} 项</template></td>
-       </tr></tbody>
-      </table>
-      <div v-if="!report.rows.length" class="empty">暂无门店</div>
+      <RecordTable plain :rows="report.rows" :columns="{store:'门店',occupancy:'在场 / 容量',visits:'到店人次',receiptCent:'收款',refundCent:'退款',netReceiptCent:'净额',openReviewCount:'待办'}"
+       :widths="{store:142,occupancy:146,openReviewCount:74}" empty-text="暂无门店">
+       <template #store="{row:r}"><button class="row tight shopname plain" @click="store=r.id">{{shop(r.id)}}<ChevronRight :size="18"/></button></template>
+       <template #occupancy="{row:r}"><div class="row align-end"><span v-if="shopCapacity(r.id)" class="meter"><i :style="{width:Math.min(100,r.confirmedInStoreCount/shopCapacity(r.id)*100)+'%'}"/></span>{{r.unknownOccupancyStoreCount?'未知':r.confirmedInStoreCount}} <span class="dim">/ {{shopCapacity(r.id)??'—'}}</span></div></template>
+       <template #receiptCent="{row:r}">{{money(r.receiptCent)}}</template>
+       <template #refundCent="{row:r}">{{money(r.refundCent)}}</template>
+       <template #netReceiptCent="{row:r}"><button :disabled="!canOpen" :class="{plain:canOpen,neg:r.netReceiptCent<0}" @click="ledger(today,r.id)">{{money(r.netReceiptCent)}}</button></template>
+       <template #openReviewCount="{row:r}"><button v-if="canReview&&r.openReviewCount&&!issueError&&!loadingIssues" class="link accent" @click="showTasks(r.id)">{{r.openReviewCount}} 项<ChevronRight :size="18"/></button><template v-else>{{r.openReviewCount}} 项</template></template>
+      </RecordTable>
      </section>
     </template>
     <template v-else-if="page==='reports/insights'">
@@ -194,24 +195,23 @@ onBeforeUnmount(()=>{
      </section>
      <section class="panel table-panel">
       <div class="between"><h2>{{store?'门店表现':'门店对比'}}</h2><a href="#reports/trends" class="link">营收趋势<ChevronRight :size="18"/></a></div>
-      <table><thead><tr><th>门店</th><th>到店人次</th><th>到店会员</th><th>预约利用率 <span class="info" role="img" tabindex="0" aria-label="已预约名额占开放时段总名额的比例" data-tip="已预约名额占开放时段总名额的比例。"><Info :size="18"/></span></th><th>入场高峰</th><th>净收款</th></tr></thead>
-       <tbody><tr v-for="r in report.rows" :key="r.id">
-        <td><button class="row tight shopname plain" @click="store=r.id">{{shop(r.id)}}<ChevronRight :size="18"/></button></td>
-        <td>{{r.visits}}</td><td>{{r.people}}</td>
-        <td><div class="row align-end"><span class="meter"><i :style="{width:r.capacity?rate(Math.min(r.reserved,r.capacity),r.capacity):'0%'}"/></span>{{rate(r.reserved,r.capacity)}}</div></td>
-        <td><button class="plain" @click="go('reports/traffic',r.id)">{{peakSlot(r.hours)}}</button></td>
-        <td><button class="plain" :class="{neg:r.netCent<0}" @click="go('reports/trends',r.id)">{{money(r.netCent)}}</button></td>
-       </tr></tbody>
-      </table>
-      <div v-if="!report.rows.length" class="empty">暂无门店</div>
+      <RecordTable plain :rows="report.rows" :columns="{store:'门店',visits:'到店人次',people:'到店会员',reserved:'预约利用率',peak:'入场高峰',netCent:'净收款'}"
+       :widths="{store:142,reserved:170,peak:108}" empty-text="暂无门店">
+       <template #heading-reserved>预约利用率 <span class="info" role="img" tabindex="0" aria-label="已预约名额占开放时段总名额的比例" data-tip="已预约名额占开放时段总名额的比例。"><Info :size="18"/></span></template>
+       <template #store="{row:r}"><button class="row tight shopname plain" @click="store=r.id">{{shop(r.id)}}<ChevronRight :size="18"/></button></template>
+       <template #reserved="{row:r}"><div class="row align-end"><span class="meter"><i :style="{width:r.capacity?rate(Math.min(r.reserved,r.capacity),r.capacity):'0%'}"/></span>{{rate(r.reserved,r.capacity)}}</div></template>
+       <template #peak="{row:r}"><button class="plain" @click="go('reports/traffic',r.id)">{{peakSlot(r.hours)}}</button></template>
+       <template #netCent="{row:r}"><button class="plain" :class="{neg:r.netCent<0}" @click="go('reports/trends',r.id)">{{money(r.netCent)}}</button></template>
+      </RecordTable>
      </section>
      <section class="panel">
       <div class="between"><h2>分时到店</h2><div class="row loose"><span v-if="a.peak>=0" class="sub">高峰 {{slot(a.peak)}}　{{a.hours[a.peak]}} 人次</span><a href="#reports/traffic" class="link">分时客流<ChevronRight :size="18"/></a></div></div>
       <div class="hour-bars"><button v-for="(n,h) in a.hours" :key="h" :class="{peak:h===a.peak}" :data-tip="slot(h)+' · '+n+' 人次'" :aria-label="slot(h)+' · '+n+' 人次'" @click="drawer.total(h)"><i :style="{height:Math.max(2,95*n/maxHour)+'px'}"/>{{pad(h)}}</button></div>
      </section>
      <details v-if="a.showCards&&a.cards.length" class="panel table-panel card-sales"><summary>会员卡销售</summary>
-      <table><thead><tr><th>卡产品</th><th>售出</th><th>退款</th><th>净收款</th></tr></thead>
-       <tbody><tr v-for="c in a.cards" :key="c.id"><td>{{c.name}}</td><td>{{c.sales}}</td><td>{{c.refunds}}</td><td>{{money(c.netCent)}}</td></tr></tbody></table>
+      <RecordTable plain :rows="a.cards" :columns="{name:'卡产品',sales:'售出',refunds:'退款',netCent:'净收款'}">
+       <template #netCent="{row:c}">{{money(c.netCent)}}</template>
+      </RecordTable>
      </details>
     </template>
     <template v-else-if="page==='reports/trends'">
@@ -224,14 +224,14 @@ onBeforeUnmount(()=>{
      <RevenuePlot :rows="report.trend" :past="report.past" :can-open="canOpen" v-model:compare="compare" @open="ledger"/>
      <section class="panel table-panel">
       <div class="between"><h2>每日明细</h2><span class="sub">单位　元</span></div>
-      <table><thead><tr><th>日期</th><th>收款</th><th>退款</th><th>净额</th><th>付款订单</th><th>到店人次</th><th v-if="canOpen">操作</th></tr></thead>
-       <tbody><tr v-for="r in report.trend.slice().reverse()" :key="r.date">
-        <td><button :disabled="!canOpen" :class="{plain:canOpen}" @click="ledger(r.date)">{{day(r.date)}} <span class="dim">{{weekday(r.date)}}</span></button></td>
-        <td>{{money(r.receiptCent)}}</td><td>{{money(r.refundCent)}}</td>
-        <td><button :disabled="!canOpen" :class="{plain:canOpen}" @click="ledger(r.date)"><b :class="{neg:r.netReceiptCent<0}">{{money(r.netReceiptCent)}}</b></button></td>
-        <td>{{r.payingOrderCount}}</td><td>{{r.visitCount}}</td><td v-if="canOpen"><button class="link" @click="ledger(r.date)">流水<ChevronRight :size="18"/></button></td>
-       </tr></tbody>
-      </table>
+      <RecordTable plain :rows="report.trend.slice().reverse()" :columns="{date:'日期',receiptCent:'收款',refundCent:'退款',netReceiptCent:'净额',payingOrderCount:'付款订单',visitCount:'到店人次',...(canOpen&&{rowAction:'操作'})}"
+       :widths="{rowAction:72}">
+       <template #date="{row:r}"><button :disabled="!canOpen" :class="{plain:canOpen}" @click="ledger(r.date)">{{day(r.date)}} <span class="dim">{{weekday(r.date)}}</span></button></template>
+       <template #receiptCent="{row:r}">{{money(r.receiptCent)}}</template>
+       <template #refundCent="{row:r}">{{money(r.refundCent)}}</template>
+       <template #netReceiptCent="{row:r}"><button :disabled="!canOpen" :class="{plain:canOpen}" @click="ledger(r.date)"><b :class="{neg:r.netReceiptCent<0}">{{money(r.netReceiptCent)}}</b></button></template>
+       <template #rowAction="{row:r}"><button class="link" @click="ledger(r.date)">流水<ChevronRight :size="18"/></button></template>
+      </RecordTable>
      </section>
     </template>
     <section v-else-if="!store" class="panel">
@@ -248,16 +248,17 @@ onBeforeUnmount(()=>{
      </section>
      <section class="panel">
       <div class="between"><h2>分时到店热力图</h2><div class="row tight scale"><small>少</small><i v-for="c in palette" :style="{'--color':c}" :key="c"/><small>多</small></div></div>
-      <div class="heatwrap"><div class="heat">
-       <span>日期</span><span v-for="n in 24" :key="n">{{pad(n-1)}}</span>
+      <ColumnBands class="heatwrap" :count="24" :heading="80" :cell="29" v-slot="{start,end}">
+      <div class="heat" :style="{'--hours':end-start}">
+       <span>日期</span><span v-for="n in end-start" :key="n">{{pad(start+n-1)}}</span>
        <template v-for="r in report.times" :key="r.date">
         <div>{{day(r.date)}}<small>{{weekday(r.date)}}</small></div>
-        <template v-for="(n,h) in r.hours" :key="h">
+        <template v-for="(n,h) in r.hours.slice(start,end)" :key="h+start">
          <span v-if="n==null" class="missing" data-tip="尚未到达该时段" aria-label="未到时段">—</span>
-         <button v-else class="cell" :style="color(n)" :data-tip="day(r.date)+'　'+slot(h)+'|到店 '+n+' 人次'" :aria-label="day(r.date)+' '+slot(h)+' 到店 '+n+' 人次'" @click="drawer.hour(r,h)">{{n}}</button>
+         <button v-else class="cell" :style="color(n)" :data-tip="day(r.date)+'　'+slot(h+start)+'|到店 '+n+' 人次'" :aria-label="day(r.date)+' '+slot(h+start)+' 到店 '+n+' 人次'" @click="drawer.hour(r,h+start)">{{n}}</button>
         </template>
        </template>
-      </div></div>
+      </div></ColumnBands>
       <div class="between footer"><span class="sub">每格为一小时到店人次　　— 未到时段</span><button v-if="a.peak>=0" class="link" @click="drawer.total(a.peak)">查看高峰时段<ChevronRight :size="18"/></button></div>
      </section>
     </template>

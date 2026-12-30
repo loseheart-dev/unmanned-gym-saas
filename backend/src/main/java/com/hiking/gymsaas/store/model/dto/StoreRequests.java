@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.store.model.dto;
 
+import com.hiking.gymsaas.store.service.StorePolicy;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -27,5 +28,13 @@ public final class StoreRequests {
             @NotNull @Min(0) Long slotPriceCent,
             @NotNull @Min(0) Long overtimePriceCent,
             @NotNull @Min(0) Long overtimeCapCent,
-            @NotBlank @Size(min = 1, max = 500) String reason) { }
+            @Min(15) @Max(60) Integer slotMinutes,
+            @Min(0) @Max(30) Integer entryGraceMinutes,
+            @Min(0) @Max(60) Integer exitGraceMinutes,
+            @Min(1) @Max(100) Integer noShowPenalty,
+            @Min(1) @Max(30) Integer noShowLimit,
+            @Min(1) @Max(180) Integer inactivityMinutes,
+            @Min(1) @Max(3600) Integer quietSeconds,
+            @Min(0) @Max(3600) Integer lightOffDelaySeconds,
+            @NotBlank @Size(min = 1, max = 500) String reason) implements StorePolicy.Input { }
 }

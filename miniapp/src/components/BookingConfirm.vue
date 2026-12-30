@@ -1,7 +1,7 @@
 <script setup>
 import {computed,nextTick,ref,watch} from 'vue'
 import MonoIcon from './MonoIcon.vue'
-import {bookingTime,canPay,overtimeRule} from '../bookingConfirm.mjs'
+import {bookingTime,canPay,overtimeRule,departureRule,accessRule} from '../bookingConfirm.mjs'
 import {range} from '../experience.mjs'
 
 const props=defineProps({
@@ -15,7 +15,8 @@ const allowed=computed(()=>canPay(props.bookingSlot,props.order,props.now))
 const disabled=computed(()=>props.busy||props.failed||!allowed.value||!chosen.value||chosen.value.disabled)
 const action=computed(()=>props.extending?'确认续时':props.order.id?'继续支付':'确认预约')
 const shortName=computed(()=>props.store.name?.replace(/^MONO\s*·\s*/i,''))
-const rules=computed(()=>overtimeRule(props.order.ruleSnapshot||props.details))
+const rule=computed(()=>props.order.ruleSnapshot||props.details||{})
+const earlyExit=computed(()=>departureRule(rule.value,chosen.value?.cardType||props.order.benefitType))
 const broken=ref(false)
 watch(()=>props.cover,()=>{broken.value=false})
 
@@ -86,12 +87,15 @@ watch(()=>props.busy,value=>{if(value&&opened.value)close()})
         <template v-if="panel==='rules'">
           <view class="booking-heading">退改与超时规则</view>
           <view>预约开始前且未入场，取消后全额退款或返还会员卡权益。</view>
-          <view class="booking-overtime">{{rules}}</view>
+          <view class="booking-overtime">{{accessRule(rule)}}</view>
+          <view class="booking-overtime">{{earlyExit}}</view>
+          <view class="booking-overtime">{{overtimeRule(rule)}}</view>
         </template>
         <template v-else-if="panel==='pay'">
           <view class="booking-heading">{{action}}</view>
           <view>{{shortName}} · {{time.date}}　{{range(bookingSlot.startAt,bookingSlot.endAt)}}</view>
           <view>{{chosen?.summary}}</view>
+          <view class="booking-overtime">{{earlyExit}}</view>
           <button class="booking-primary" :disabled="disabled" @tap="submit">{{action}}</button>
         </template>
         <button class="booking-close" @tap="close">{{panel==='rules'?'关闭':'取消'}}</button>

@@ -35,6 +35,9 @@ public interface VisitService {
     /** 14.4 人工确认/修正离场时间（MERCHANT_REVIEW），返回受影响结算版本。 */
     long confirmDeparture(long visitId, long merchantId, LocalDateTime exitAt);
 
+    /** A trusted last activity can stop timekeeping. Monetary changes await merchant confirmation. */
+    void inferDeparture(long visitId);
+
     boolean consumeOpenReceipt(long operationId, Long eventId);
 
     /** 16.3 EXIT 事件自动离场（Q052）：与结束按钮并发只结束一次。 */

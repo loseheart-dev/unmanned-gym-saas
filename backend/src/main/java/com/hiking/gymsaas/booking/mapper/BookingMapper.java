@@ -42,6 +42,7 @@ public interface BookingMapper {
 
     /** 锁门店配置（FOR SHARE）：规则/状态更新会拿 FOR UPDATE，读写互斥。 */
     @Select("SELECT id, merchant_id, name, address, open_time, close_time, is_24h, ends_next_day, capacity, "
+            + "slot_minutes, entry_grace_minutes, exit_grace_minutes, no_show_penalty, no_show_limit, "
             + "slot_price_cent, overtime_price_cent, overtime_cap_cent, status, admission_paused "
             + "FROM store WHERE id = #{storeId} AND merchant_id = #{merchantId} FOR SHARE")
     Store lockStoreConfig(@Param("storeId") long storeId, @Param("merchantId") long merchantId);
@@ -57,6 +58,7 @@ public interface BookingMapper {
     StoreSlot slotForRead(long id);
 
     @Select("SELECT id, merchant_id, name, address, open_time, close_time, is_24h, ends_next_day, capacity, "
+            + "slot_minutes, entry_grace_minutes, exit_grace_minutes, no_show_penalty, no_show_limit, "
             + "slot_price_cent, overtime_price_cent, overtime_cap_cent, status, admission_paused "
             + "FROM store WHERE id = #{id}")
     Store storeForRead(long id);

@@ -55,7 +55,7 @@ public interface AccessMapper {
                WHEN p.state IN ('QUEUED','ISSUED') OR c.observed_status IN ('GRANTING','NOT_GRANTED')
                  OR c.observed_generation IS DISTINCT FROM c.generation THEN 'ACCESS_PENDING'
                WHEN c.observed_status<>'ACTIVE' THEN 'ACCESS_UNAVAILABLE'
-               WHEN #{at}<o.start_at-INTERVAL '5 minutes' OR #{at}>=o.end_at THEN 'OUTSIDE_ACCESS_WINDOW'
+               WHEN #{at}<mono_entry_start(o.start_at,o.rule_snapshot) OR #{at}>=o.end_at THEN 'OUTSIDE_ACCESS_WINDOW'
                WHEN #{at}<w.valid_from OR #{at}>=w.valid_to THEN 'ACCESS_UNAVAILABLE'
           END AS reason
         FROM access_credential c
@@ -67,6 +67,8 @@ public interface AccessMapper {
         LEFT JOIN simulator_pass p ON p.device_id=d.id AND p.order_id=o.id
           AND NOT EXISTS (SELECT 1 FROM simulator_pass child WHERE child.replaces_id=p.id)
         WHERE c.store_id=#{store} AND c.user_id=#{user} AND (#{device,jdbcType=BIGINT} IS NULL OR c.device_id=#{device,jdbcType=BIGINT})
+          AND (o.rule_snapshot->>'studioGate' IS NULL OR
+               (d.provider='MOCK' AND d.id::text=o.rule_snapshot->>'studioGate'))
           AND w.basis_order_ids @> jsonb_build_array(CAST(#{orderId} AS TEXT))
         ORDER BY reason NULLS FIRST, c.id FOR SHARE OF c,d,w
         """)
@@ -94,6 +96,16 @@ public interface AccessMapper {
         END
         """)
     String entryRestriction(long user,long store,long orderId,int capacity);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM booking_order o JOIN device d ON d.store_id=o.store_id
+            AND d.merchant_id=o.merchant_id AND d.provider='MOCK' AND d.id=#{device}
+          WHERE o.id=#{order} AND o.user_id=#{user} AND o.status='CANCELLED'
+            AND o.rule_snapshot->>'studioGate'=d.id::text AND o.rule_snapshot->>'studioClearedAt' IS NOT NULL
+            AND (o.rule_snapshot->>'studioQuickTest' IN ('ENTRY','ENDING','OVERTIME')
+                 OR o.rule_snapshot->>'studioQuickParent' IS NOT NULL))
+        """)
+    boolean clearedStudioOrder(long order, long user, long device);
 
     @Select("SELECT id FROM customer_user WHERE id=#{id} FOR UPDATE")
     Long lockCustomer(long id);
@@ -128,8 +140,10 @@ public interface AccessMapper {
     @Select("SELECT id, name, status FROM merchant WHERE id = #{id}")
     Merchant merchant(long id);
 
-    /** 顾客侧锁订单（只读必要列，避免 JSON 快照映射）。 */
-    @Select("SELECT id, merchant_id, store_id, user_id, status, start_at, end_at, base_amount_cent "
+    // Entry grace is fixed when the order is placed, not when the door opens.
+    @Results(id = "accessOrder", value = @Result(column = "rule_snapshot", property = "ruleSnapshot",
+            typeHandler = JacksonTypeHandler.class))
+    @Select("SELECT id, merchant_id, store_id, user_id, status, start_at, end_at, base_amount_cent, rule_snapshot "
             + "FROM booking_order WHERE id = #{orderId} AND user_id = #{userId} FOR UPDATE")
     BookingOrder lockOrder(@Param("orderId") long orderId, @Param("userId") long userId);
 
@@ -138,11 +152,13 @@ public interface AccessMapper {
     java.time.LocalDateTime lockedNow();
 
     /** 只读订单（详情/状态视图用，不加锁）。 */
-    @Select("SELECT id, merchant_id, store_id, user_id, status, start_at, end_at, base_amount_cent "
+    @Select("SELECT id, merchant_id, store_id, user_id, status, start_at, end_at, base_amount_cent, rule_snapshot "
             + "FROM booking_order WHERE id = #{orderId}")
+    @ResultMap("accessOrder")
     BookingOrder orderForRead(long orderId);
     /** 同门店已支付有效订单，用于连续通行窗口（Q040/Q041）。 */
-    @Select("SELECT id, merchant_id, user_id, status, start_at, end_at FROM booking_order WHERE user_id = #{userId} AND store_id = #{storeId} "
+    @ResultMap("accessOrder")
+    @Select("SELECT id, merchant_id, user_id, status, start_at, end_at, rule_snapshot FROM booking_order WHERE user_id = #{userId} AND store_id = #{storeId} "
             + "AND status IN ('RESERVED','IN_USE') AND capacity_held = TRUE ORDER BY start_at, id")
     List<BookingOrder> activePaidOrders(@Param("userId") long userId, @Param("storeId") long storeId);
 

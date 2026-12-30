@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.booking.service.impl;
 
+import com.hiking.gymsaas.config.SchemaBootstrap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -10,14 +11,19 @@ import org.springframework.stereotype.Component;
 @Component
 @Profile("!bootstrap")
 public class OrderExpiryJob {
+    private final SchemaBootstrap schema;
     private static final Logger LOG = LoggerFactory.getLogger(OrderExpiryJob.class);
     private final OrderExpiryService expiry;
 
-    public OrderExpiryJob(OrderExpiryService expiry) { this.expiry = expiry; }
+    public OrderExpiryJob(OrderExpiryService expiry, SchemaBootstrap schema) {
+        this.expiry = expiry;
+        this.schema = schema;
+    }
 
     @Scheduled(fixedDelayString = "${booking.expiry.fixed-delay-ms:60000}",
             initialDelayString = "${booking.expiry.initial-delay-ms:15000}")
     public void run() {
+        if (!schema.isReady()) return;
         try {
             int cancelled = expiry.expireBatch();
             expiry.resumeCancellations();

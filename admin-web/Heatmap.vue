@@ -1,4 +1,5 @@
 <script setup>
+import ColumnBands from './ColumnBands.vue'
 import {computed,ref,watch} from 'vue'
 import {localTime,reading} from './occupancy.js'
 const props=defineProps({report:Object})
@@ -20,17 +21,17 @@ const tiles=computed(()=>rows.value.map(row=>({
 <template>
 <section class="occupancy">
 <h2>{{coverageOnly?'分时采样覆盖率':'分时在场人数'}} <small>{{report.date}}{{coverageOnly?'':'　每小时在场峰值 · 人'}}</small></h2>
-<div v-if="rows.length" class="matrix">
-<div class="strip" :style="{'--cols':hours.length}">
-<span>门店</span><span v-for="h in hours" :key="h">{{h}}</span>
+<ColumnBands v-if="rows.length" class="matrix" :count="hours.length" :heading="108" :cell="38" v-slot="{start,end}">
+<div class="strip" :style="{'--cols':end-start}">
+<span>门店</span><span v-for="h in hours.slice(start,end)" :key="h">{{h}}</span>
 <template v-for="r in tiles" :key="r.storeId">
 <strong>{{r.storeName}}</strong>
-<button v-for="b in r.buckets" :key="b.startAt" :title="b.title" :aria-label="b.title"
+<button v-for="b in r.buckets.slice(start,end)" :key="b.startAt" :title="b.title" :aria-label="b.title"
  :aria-pressed="chosen?.bucket===b" @click="chosen={bucket:b,text:b.title}"
  :class="{bright:b.level>=.48,unknown:b.level==null,partial:b.observedSamples<b.expectedSamples&&b.level!=null}"
  :style="{'--level':b.level||0}">{{b.text}}</button>
 </template>
-</div></div>
+</div></ColumnBands>
 <p v-else>暂无门店数据</p>
 <p v-if="chosen" aria-live="polite">{{chosen.text}}</p>
 </section>
@@ -38,8 +39,8 @@ const tiles=computed(()=>rows.value.map(row=>({
 <style scoped>
 small,.strip span,p{color:var(--ink-2);font-size:13px;font-weight:400}
 p{min-height:20px;margin:12px 0 0}
-.matrix{overflow:auto}
-.strip{display:grid;grid-template-columns:108px repeat(var(--cols),minmax(27px,1fr));gap:4px;text-align:center;align-items:center}
+.matrix{padding:10px;overflow-wrap:anywhere}
+.strip{display:grid;grid-template-columns:min(108px,40%) repeat(var(--cols),minmax(0,1fr));gap:4px;text-align:center;align-items:center}
 strong,.strip span:first-child{text-align:left;font-weight:500}
 button{font-size:12px;height:34px;border-radius:4px;background:rgba(242,241,238,calc(.05 + var(--level)*.78));color:var(--ink);font-weight:600}
 button.bright{color:#080809}

@@ -43,6 +43,13 @@ public class AuthController {
         return ApiResponse.ok(auth.renameCustomer(key, input));
     }
 
+    @PostMapping("/app/me/phone-binding/challenge")
+    public ApiResponse<AuthViews.BindingChallenge> issueBindingCode(@Valid @RequestBody AuthRequests.BindingNumber input,
+                                                                    jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResponse.ok(auth.issueBindingCode(input));
+    }
+
     @PostMapping("/app/me/phone-binding")
     public ApiResponse<AuthViews.CustomerProfile> bindPhone(@RequestHeader("Idempotency-Key") String key,
                                                              @Valid @RequestBody AuthRequests.PhoneBinding input) {

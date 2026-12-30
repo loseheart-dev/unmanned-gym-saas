@@ -56,7 +56,14 @@ test('只允许查询和撤销历史人脸授权，不再新增',()=>{
 test('模拟绑定不持久化授权码，信用事件可追溯',()=>{
   const path='/me/phone-binding'
   assert.equal(api(path,{},'DELETE').phoneVerified,false)
-  post(path,{phoneCode:'demo'})
+  const phone='13900000018'
+  const {challengeId,code}=post(path+'/challenge',{phone})
+  assert.match(code,/^[0-9]{6}$/)
+  assert.equal(db.phoneChallenge,undefined)
+  assert.throws(()=>post(path,{phone,phoneCode:'bad',challengeId}))
+  post(path,{phone,phoneCode:code,challengeId})
+  assert.throws(()=>post(path,{phone,phoneCode:code,challengeId}))
+  assert.equal(api('/me').phoneMasked,'139****0018')
   assert.equal(api('/me').phoneVerified,true)
   assert.equal(api('/me').phoneCode,undefined)
   const m=api('/merchant-relations').items[0]

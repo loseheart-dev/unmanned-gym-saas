@@ -41,6 +41,10 @@ public final class ReviewRules {
                 JsonNode value = evidence.get(key);
                 String text = value == null || value.isNull() ? "null"
                         : value.isValueNode() ? value.asText() : value.getNodeType().name();
+                // Database events use UTC timestamps without a suffix. Preserve explicit offsets from devices.
+                if ("observedAt".equals(key) && text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+")) {
+                    text += "Z";
+                }
                 parts.add(key + "=" + text);
             }
         });

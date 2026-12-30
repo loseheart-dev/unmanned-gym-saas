@@ -1,4 +1,6 @@
 <script setup>
+import ColumnBands from './ColumnBands.vue'
+import RecordTable from './RecordTable.vue'
 import {ref,inject,computed,onMounted} from 'vue'
 import {ElMessageBox,ElMessage} from 'element-plus'
 import {Check,Plus} from '@lucide/vue'
@@ -42,18 +44,20 @@ onMounted(load)
 <section class="workspace">
 <p role="alert" v-if="error">{{error}}</p>
 <div class="opbar"><h2>成员 · {{team.staff.length}}</h2></div>
-<el-table :data="team.staff">
-<el-table-column prop="username" label="成员"/><el-table-column label="岗位"><template #default="{row}">{{roleName(row)}}</template></el-table-column>
-<el-table-column label="管理范围"><template #default="{row}">{{storeNames(row)}}</template></el-table-column>
-<el-table-column label="状态" width="96"><template #default="{row}">{{row.status==='ACTIVE'?'已启用':'已停用'}}</template></el-table-column>
-<el-table-column v-if="!user.demo" align="right" label="操作" width="172"><template #default="{row}">
-<el-button v-if="row.role!=='ADMIN'" link @click="person={...row,all:!row.storeIds,storeIds:row.storeIds||[]}">岗位与范围</el-button>
+<RecordTable :rows="team.staff" :columns="{username:'成员',role:'岗位',stores:'管理范围',status:'状态',...(!user.demo&&{rowAction:'操作'})}"
+ :widths="{username:105,role:110,stores:160,rowAction:156}">
+ <template #role="{row}">{{roleName(row)}}</template>
+ <template #stores="{row}">{{storeNames(row)}}</template>
+ <template #status="{row}">{{row.status==='ACTIVE'?'已启用':'已停用'}}</template>
+ <template #rowAction="{row}">
+ <el-button v-if="row.role!=='ADMIN'" link @click="person={...row,all:!row.storeIds,storeIds:row.storeIds||[]}">岗位与范围</el-button>
 <el-button v-if="String(row.id)!==user.id" type="danger" link @click="save(()=>remove(row))">移除</el-button>
-</template></el-table-column>
-</el-table>
+ </template>
+</RecordTable>
 <div class="opbar"><h2>岗位权限矩阵</h2><el-button v-if="!user.demo" type="primary" @click="role={name:'',permissions:[]}"><Plus :size="15"/> 新建岗位</el-button></div>
-<div class="matrix"><table><thead><tr><th>业务权限</th><th v-for="r in positions" :key="r.id||0"><button :disabled="!r.id||user.demo" @click="role={...r,permissions:[...r.permissions]}">{{r.name}} <span class="signal" v-if="r.id&&!user.demo">编辑</span></button></th></tr></thead>
-<tbody v-for="[group,codes] in groups" :key="group"><tr v-for="(code,i) in codes" :key="code"><td><small>{{i?'':group}}</small>{{show('permissions',code)}}</td><td v-for="r in positions" :key="r.id||0"><Check v-if="r.permissions.includes(code)" :size="16" color="var(--ok)" aria-label="已授权"/><span v-else class="muted">—</span></td></tr></tbody></table></div>
+<ColumnBands class="matrix" :count="positions.length" :heading="145" :cell="114" v-slot="{start,end}">
+<table><thead><tr><th>业务权限</th><th v-for="r in positions.slice(start,end)" :key="r.id||0"><button :disabled="!r.id||user.demo" @click="role={...r,permissions:[...r.permissions]}">{{r.name}} <span class="signal" v-if="r.id&&!user.demo">编辑</span></button></th></tr></thead>
+<tbody v-for="[group,codes] in groups" :key="group"><tr v-for="(code,i) in codes" :key="code"><td><small>{{i?'':group}}</small>{{show('permissions',code)}}</td><td v-for="r in positions.slice(start,end)" :key="r.id||0"><Check v-if="r.permissions.includes(code)" :size="16" color="var(--ok)" aria-label="已授权"/><span v-else class="muted">—</span></td></tr></tbody></table></ColumnBands>
 </section>
 <el-dialog :model-value="!!role" @close="role=null" :title="role?.id?'编辑岗位':'新建岗位'" width="min(570px,92vw)">
 <template v-if="role">

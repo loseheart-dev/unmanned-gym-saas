@@ -50,3 +50,12 @@ test('网络或鉴权失败不会留下坏图缓存，无凭证不发送下载�
   assert.deepEqual(await library.album(lake,[key],'test'),{example:false,urls:['wxfile://image']})
   assert.equal(count,3)
 })
+
+test('云端样本无图时使用对应门店示例图，真实照片优先',async()=>{
+  const library=photoLibrary(origin,async()=>({statusCode:200,tempFilePath:'wxfile://real'}),()=>{})
+  for(const [id,name,localId] of [[1,'湖畔店',1],[2,'大学城店',3],[3,'江南店',2]]){
+    const store={id,name}
+    assert.deepEqual(await library.album(store,[],'test',true),exampleAlbum({id:localId,name:'MONO · '+name}))
+    assert.deepEqual(await library.album(store,[key],'test',true),{example:false,urls:['wxfile://real']})
+  }
+})

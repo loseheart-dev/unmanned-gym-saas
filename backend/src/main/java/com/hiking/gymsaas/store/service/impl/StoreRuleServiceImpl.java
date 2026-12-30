@@ -16,6 +16,7 @@ import com.hiking.gymsaas.store.model.entity.Store;
 import com.hiking.gymsaas.store.model.vo.StoreRuleViews;
 import com.hiking.gymsaas.store.model.vo.StoreViews;
 import com.hiking.gymsaas.store.service.StoreRulePlanner;
+import com.hiking.gymsaas.store.service.StorePolicy;
 import com.hiking.gymsaas.store.service.StoreRuleService;
 import com.hiking.gymsaas.store.service.StoreRules;
 import com.hiking.gymsaas.store.service.StoreSupport;
@@ -70,7 +71,7 @@ public class StoreRuleServiceImpl implements StoreRuleService {
                 Boolean.TRUE.equals(input.is24h()), Boolean.TRUE.equals(input.endsNextDay()));
         return computePreview(store, input.openTime(), input.closeTime(), Boolean.TRUE.equals(input.is24h()),
                 Boolean.TRUE.equals(input.endsNextDay()), input.capacity(), input.slotPriceCent(),
-                input.overtimePriceCent(), input.overtimeCapCent());
+                input.overtimePriceCent(), input.overtimeCapCent(), input.resolve(store));
     }
 
     @Override
@@ -86,10 +87,11 @@ public class StoreRuleServiceImpl implements StoreRuleService {
                     var store = stores.lock(id);
                     if (store == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                     ConfigurationEtags.requireMatch(ifMatch, StoreRules.etag(store));
+                    var policy = input.resolve(store);
                     var preview = computePreview(store, input.openTime(), input.closeTime(),
                             Boolean.TRUE.equals(input.is24h()), Boolean.TRUE.equals(input.endsNextDay()),
                             input.capacity(), input.slotPriceCent(), input.overtimePriceCent(),
-                            input.overtimeCapCent());
+                            input.overtimeCapCent(), policy);
                     if (!preview.previewHash().equals(input.previewHash())) {
                         throw new BusinessException(ErrorCode.PREVIEW_STALE);
                     }
@@ -104,14 +106,24 @@ public class StoreRuleServiceImpl implements StoreRuleService {
                             .set(Store::getCapacity, input.capacity())
                             .set(Store::getSlotPriceCent, input.slotPriceCent())
                             .set(Store::getOvertimePriceCent, input.overtimePriceCent())
-                            .set(Store::getOvertimeCapCent, input.overtimeCapCent()));
+                            .set(Store::getOvertimeCapCent, input.overtimeCapCent())
+                            .set(Store::getSlotMinutes, policy.slotMinutes())
+                            .set(Store::getEntryGraceMinutes, policy.entryGraceMinutes())
+                            .set(Store::getExitGraceMinutes, policy.exitGraceMinutes())
+                            .set(Store::getNoShowPenalty, policy.noShowPenalty())
+                            .set(Store::getNoShowLimit, policy.noShowLimit())
+                            .set(Store::getInactivityMinutes, policy.inactivityMinutes())
+                            .set(Store::getQuietSeconds, policy.quietSeconds())
+                            .set(Store::getLightOffDelaySeconds, policy.lightOffDelaySeconds()));
                     // 只更新目标门店未售未来时段；已售时段与订单规则快照保持不变
-                    slots.updateUnsoldRules(id, now, input.capacity(), input.slotPriceCent());
+                    if (!input.capacity().equals(store.getCapacity()) || !input.slotPriceCent().equals(store.getSlotPriceCent())) {
+                        slots.updateUnsoldRules(id, now, input.capacity(), input.slotPriceCent());
+                    }
                     // 新规则下不再落在营业窗口内的未售时段：关闭而不是删除，保留历史
                     for (var slot : slots.futureUnsold(id, now)) {
-                        if (!StoreRulePlanner.covered(input.openTime(), input.closeTime(),
+                        if (!StoreRulePlanner.aligned(input.openTime(), input.closeTime(),
                                 Boolean.TRUE.equals(input.is24h()), Boolean.TRUE.equals(input.endsNextDay()),
-                                slot.getStartAt(), slot.getEndAt())) {
+                                policy.slotMinutes(), slot)) {
                             slots.closeUnsold(id, slot.getId(), now);
                         } else if (Boolean.TRUE.equals(slot.getClosedByRule())) {
                             slots.reopenUnsold(id, slot.getId(), now);
@@ -150,6 +162,9 @@ public class StoreRuleServiceImpl implements StoreRuleService {
                     }
                     stores.update(null, new LambdaUpdateWrapper<Store>().eq(Store::getId, id)
                             .set(Store::getStatus, input.status()));
+                    if ("OPEN".equals(input.status()) && !"OPEN".equals(store.getStatus())) {
+                        generation.generate(store, LocalDateTime.now(ZoneOffset.UTC));
+                    }
                     audit.append(merchantId, "STORE_STATUS_CHANGED", "STORE", id, input.reason(),
                             Map.of("summary", "修改门店营业状态",
                                     "before", Map.of("status", store.getStatus()),
@@ -202,7 +217,7 @@ public class StoreRuleServiceImpl implements StoreRuleService {
 
     private StoreRuleViews.RulePreview computePreview(Store store, java.time.LocalTime open,
             java.time.LocalTime close, boolean is24h, boolean endsNextDay, int capacity, long slotPriceCent,
-            long overtimePriceCent, long overtimeCapCent) {
+            long overtimePriceCent, long overtimeCapCent, StorePolicy policy) {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         // 承诺量/未售统计严格限定目标门店，避免同一商家多门店互相污染预览摘要
         List<com.hiking.gymsaas.store.model.entity.StoreSlot> committed =
@@ -210,9 +225,14 @@ public class StoreRuleServiceImpl implements StoreRuleService {
         List<com.hiking.gymsaas.store.model.entity.StoreSlot> unsold = slots.futureUnsold(store.getId(), now);
         int maxReserved = slots.maxFutureReserved(store.getId(), now);
 
+        int minutes = StoreRules.windowMinutes(open, close, is24h, endsNextDay);
+        if (minutes < policy.slotMinutes()) throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         boolean capacityBelow = capacity < maxReserved;
+        boolean newGrid = policy.slotMinutes() != StorePolicy.of(store).slotMinutes()
+                || is24h != Boolean.TRUE.equals(store.getIs24h()) || endsNextDay != Boolean.TRUE.equals(store.getEndsNextDay())
+                || !open.equals(store.getOpenTime()) || !close.equals(store.getCloseTime());
         boolean scheduleChanged = committed.stream().anyMatch(slot ->
-                !StoreRulePlanner.covered(open, close, is24h, endsNextDay, slot.getStartAt(), slot.getEndAt())
+                (newGrid && !StoreRulePlanner.aligned(open, close, is24h, endsNextDay, policy.slotMinutes(), slot))
                         || capacity < (slot.getReservedCount() == null ? 0 : slot.getReservedCount()));
         List<StoreRuleViews.Conflict> conflicts = new java.util.ArrayList<>();
         if (capacityBelow || scheduleChanged) {
@@ -222,14 +242,17 @@ public class StoreRuleServiceImpl implements StoreRuleService {
             else orderIds.forEach(orderId -> conflicts.add(new StoreRuleViews.Conflict(orderId.toString(), reason)));
         }
 
-        long affected = unsold.stream().filter(slot ->
-                (slot.getCapacity() == null ? 0 : slot.getCapacity()) != capacity
-                        || (slot.getPriceCent() == null ? 0 : slot.getPriceCent()) != slotPriceCent
-                        || !StoreRulePlanner.covered(open, close, is24h, endsNextDay, slot.getStartAt(),
-                                slot.getEndAt())).count();
-        int uncovered = StoreRules.windowMinutes(open, close, is24h, endsNextDay) % StoreRules.SLOT_MINUTES;
-        String hash = StoreRulePlanner.previewHash(store, open, close, is24h, endsNextDay, capacity,
+        boolean repricing = capacity != store.getCapacity() || slotPriceCent != store.getSlotPriceCent();
+        long affected = unsold.stream().filter(slot -> {
+            boolean fits = StoreRulePlanner.aligned(open, close, is24h, endsNextDay, policy.slotMinutes(), slot);
+            return (repricing && (slot.getCapacity() != capacity || slot.getPriceCent() != slotPriceCent))
+                    || (fits && Boolean.TRUE.equals(slot.getClosedByRule()))
+                    || (!fits && "OPEN".equals(slot.getStatus()));
+        }).count();
+        int uncovered = minutes % policy.slotMinutes();
+        String plan = StoreRulePlanner.previewHash(store, open, close, is24h, endsNextDay, capacity,
                 slotPriceCent, overtimePriceCent, overtimeCapCent, maxReserved, committed);
+        String hash = com.hiking.gymsaas.common.util.Hashes.sha256(plan + "|" + policy);
         return new StoreRuleViews.RulePreview(store.getId().toString(), hash, (int) affected, conflicts,
                 uncovered, conflicts.isEmpty());
     }
@@ -241,6 +264,7 @@ public class StoreRuleServiceImpl implements StoreRuleService {
         snapshot.put("is24h", store.getIs24h());
         snapshot.put("endsNextDay", store.getEndsNextDay());
         snapshot.put("capacity", store.getCapacity());
+        snapshot.put("policy", StorePolicy.of(store));
         snapshot.put("slotPriceCent", store.getSlotPriceCent());
         snapshot.put("overtimePriceCent", store.getOvertimePriceCent());
         snapshot.put("overtimeCapCent", store.getOvertimeCapCent());

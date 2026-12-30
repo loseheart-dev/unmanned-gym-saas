@@ -9,6 +9,7 @@ public final class StoreSupport {
     private StoreSupport() { }
 
     public static StoreViews.AdminStore view(Store store) {
+        var policy = StorePolicy.of(store);
         return new StoreViews.AdminStore(store.getId().toString(), store.getName(), store.getAddress(),
                 StoreRules.decimal(store.getLatitude()), StoreRules.decimal(store.getLongitude()),
                 store.getDescription(), store.getImages() == null ? List.of() : store.getImages(),
@@ -19,7 +20,9 @@ public final class StoreSupport {
                 store.getOvertimePriceCent() == null ? 0 : store.getOvertimePriceCent(),
                 store.getOvertimeCapCent() == null ? 0 : store.getOvertimeCapCent(),
                 store.getStatus(), Boolean.TRUE.equals(store.getAdmissionPaused()), store.getPauseReason(),
-                StoreRules.etag(store));
+                policy.slotMinutes(), policy.entryGraceMinutes(), policy.exitGraceMinutes(),
+                policy.noShowPenalty(), policy.noShowLimit(), policy.inactivityMinutes(),
+                policy.quietSeconds(), policy.lightOffDelaySeconds(), StoreRules.etag(store));
     }
 
     public static StoreViews.AdminStoreEntry entry(Store store) {

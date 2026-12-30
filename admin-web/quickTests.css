@@ -1,0 +1,78 @@
+.quick-tests {
+ margin: 0 0 22px;
+ border-bottom: 1px solid var(--hair);
+}
+.quick-tests summary {
+ width: fit-content;
+ padding: 5px 0 12px;
+ cursor: pointer;
+ font-weight: 600;
+}
+.quick-tests summary:focus-visible {
+ outline: 2px solid var(--signal);
+ outline-offset: 3px;
+}
+.quick-tests-body {
+ max-width: 720px;
+ padding: 6px 0 14px;
+}
+.quick-tests-form {
+ display: grid;
+ grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+ align-items: end;
+ gap: 12px;
+}
+.quick-tests-form label {
+ display: grid;
+ min-width: 0;
+ gap: 6px;
+}
+.quick-tests-body p {
+ margin: 12px 0 0;
+}
+.quick-tests-notice {
+ color: var(--ok);
+}
+.quick-tests-list {
+ list-style: none;
+ margin: 14px 0 0;
+ padding: 0;
+ max-height: 280px;
+ overflow: auto;
+}
+.quick-tests-list li {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+ gap: 12px;
+ border-top: 1px solid var(--hair);
+ padding: 12px 0;
+}
+.quick-tests-row-title,
+.quick-tests-times {
+ display: flex;
+ align-items: baseline;
+ flex-wrap: wrap;
+ gap: 4px 8px;
+}
+.quick-tests-times {
+ margin-top: 4px;
+ color: var(--ink-2);
+ font-size: 12px;
+ font-variant-numeric: tabular-nums;
+}
+.quick-tests-status {
+ color: var(--ok);
+ font-size: 12px;
+}
+.quick-tests-overdue {
+ color: var(--signal);
+}
+@media (max-width: 640px) {
+ .quick-tests-form {
+  grid-template-columns: minmax(0, 1fr);
+ }
+ .quick-tests-form > button {
+  justify-self: start;
+ }
+}

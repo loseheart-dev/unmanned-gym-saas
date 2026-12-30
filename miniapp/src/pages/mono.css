@@ -157,8 +157,9 @@ input{border:1px solid var(--edge)}
 .venue-name{margin-top:9px;align-items:baseline}
 .rate{font-size:13px;font-weight:550;color:var(--accent)}
 .venue-line{margin-top:4px;gap:4px}
-.availability{font-size:12px;color:#e4e4e7}
-.availability text{margin-right:9px}
+.venue-live{font-size:14px;font-weight:550;line-height:1.6}
+.availability{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:9px;font-size:12px;color:#e4e4e7;line-height:1.65}
+.availability text{white-space:nowrap}
 .page-dots{display:flex;align-items:center;justify-content:center;gap:5px;height:27px}
 .page-dots>view{height:4px;width:4px;border-radius:5px;background:#56565b}
 .page-dots .on{width:14px;background:var(--accent)}

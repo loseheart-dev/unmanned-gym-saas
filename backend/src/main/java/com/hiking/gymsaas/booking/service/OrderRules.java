@@ -46,17 +46,20 @@ public final class OrderRules {
 
     /** 订单规则快照：门店名称与计费口径在下单时固化，后续改价不影响既有订单。 */
     public static java.util.Map<String, Object> ruleSnapshot(Store store, String merchantName) {
+        var policy = com.hiking.gymsaas.store.service.StorePolicy.of(store);
         var snapshot = new java.util.LinkedHashMap<String,Object>(java.util.Map.of(
-                "version", "v1.0",
-                "slotMinutes", 60,
-                "entryGraceMinutes", 0,
-                "exitGraceMinutes", 0,
+                "version", "v1.1",
+                "slotMinutes", policy.slotMinutes(),
+                "entryGraceMinutes", policy.entryGraceMinutes(),
+                "exitGraceMinutes", policy.exitGraceMinutes(),
                 "overtimePriceCent", store.getOvertimePriceCent() == null ? 0 : store.getOvertimePriceCent(),
                 "overtimeCapCent", store.getOvertimeCapCent() == null ? 0 : store.getOvertimeCapCent(),
                 "rounding", "CEIL_MINUTE",
                 "timezone", "Asia/Shanghai",
                 "merchantName", merchantName,
                 "storeName", store.getName()));
+        snapshot.put("noShowPenalty", policy.noShowPenalty());
+        snapshot.put("noShowLimit", policy.noShowLimit());
         snapshot.put("basePricingMode","ACTUAL_MINUTE_V1");
         return snapshot;
     }

@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.deviceadmin.service.impl;
 
+import com.hiking.gymsaas.device.service.DeviceGateway;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -47,6 +48,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class DeviceAdminServiceImpl implements DeviceAdminService {
+    private final DeviceGateway gateway;
     private final com.hiking.gymsaas.common.security.DevAccess dev;
     private final DeviceAdminMapper admin;
     private final DeviceEntityMapper devices;
@@ -64,7 +66,9 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
                                   DeviceOperationEntityMapper operations, DeviceEventEntityMapper events,
                                   DevicePersonEntityMapper persons, CredentialEntityMapper credentials,
                                   DeviceOperationMapper operationWriter, AccessMapper access,
-                                  BookingOrderMapper orders, IdempotencyService idempotency, ObjectMapper json) {
+                                  BookingOrderMapper orders, IdempotencyService idempotency, ObjectMapper json,
+            DeviceGateway gateway) {
+        this.gateway = gateway;
         this.dev = dev;
         this.admin = admin;
         this.devices = devices;
@@ -245,7 +249,7 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
                     LocalDateTime now = admin.lockedNow();
                     var operation = newOperation(device, order, now);
                     operationWriter.insert(operation);
-                    applyMockScenario(operation, device, now);
+                    gateway.open(device, operation, now);
                     return new IdempotencyService.Outcome<>(202,
                             operationSnapshot(operationWriter.selectById(operation.getId()),
                                     device.getProvider()));
@@ -359,7 +363,7 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
                     operation.setRequestSummary(json.valueToTree(Map.of("source", "ADMIN_RETRY",
                             "provider", device.getProvider(), "originalOperationId", old.getId())));
                     operationWriter.insert(operation);
-                    applyMockScenario(operation, device, now);
+                    gateway.retry(device, operation, now);
                     return new IdempotencyService.Outcome<>(202,
                             operationSnapshot(operationWriter.selectById(operation.getId()),
                                     device.getProvider()));
@@ -532,17 +536,6 @@ public class DeviceAdminServiceImpl implements DeviceAdminService {
         operation.setNextAttemptAt(now);
         operation.setRequestSummary(json.valueToTree(Map.of("source", "ADMIN", "provider", device.getProvider())));
         return operation;
-    }
-
-    private void applyMockScenario(DeviceOperation operation, Device device, LocalDateTime now) {
-        if (!"MOCK".equals(device.getProvider())) return;
-        String mock = device.getMockScenario() == null ? "SUCCESS" : device.getMockScenario();
-        if ("SUCCESS".equals(mock)) {
-            operationWriter.markSucceeded(operation.getId(), now, now, "{\"mock\":\"SUCCESS\"}");
-        } else if ("FAILURE".equals(mock)) {
-            operationWriter.markFailed(operation.getId(), now, "MOCK_FAILURE", "模拟设备执行失败",
-                    "{\"mock\":\"FAILURE\"}");
-        }
     }
 
     private void requireStore(long merchantId, Long storeId) {

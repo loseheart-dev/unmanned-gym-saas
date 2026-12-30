@@ -14,7 +14,6 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import com.hiking.gymsaas.device.service.DeviceGateway;
-import java.util.Optional;
 import com.hiking.gymsaas.common.security.ExpiringValues;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("!bootstrap")
 @RequiredArgsConstructor
 public class StudioService {
-    private final Optional<DeviceGateway> gateway;
+    private final DeviceGateway gateway;
     private final StudioMapper studio;
     private final ExpiringValues cache;
     private final DevAccess dev;
@@ -55,27 +54,27 @@ public class StudioService {
         Long camera = studio.camera(merchant, store);
         var before = studio.snapshot(merchant, store, entry);
         Long remaining = null;
+        String key = "studio:quiet:" + merchant + ":" + store + ":" + generation;
         if (person != null && camera != null && studio.observe(merchant, store, person) == 1) {
-            if (person) gateway.ifPresentOrElse(adapter -> adapter.activity(camera),
-                    () -> studio.activity(merchant, store, camera));
-            // Accelerated demo: require 20 seconds of continuous observations without a person.
-            String key = "studio:quiet:" + merchant + ":" + store + ":" + generation;
-            if (person || before.occupants() > 0 || !before.lit() || !before.automatic()) {
+            if (person) gateway.activity(merchant, store, camera);
+            if (person || before.occupants() > 0 || before.lightHeldForReview() || !before.lit() || !before.automatic()) {
                 cache.delete(key);
             } else {
                 long now = System.currentTimeMillis();
                 String first = cache.get(key);
                 long start = first == null ? now : Long.parseLong(first);
                 cache.set(key, Long.toString(start), Duration.ofSeconds(7));
-                remaining = Math.max(0, 20 - (now - start) / 1000);
-                if (remaining == 0 && studio.off(merchant, store) > 0) {
+                remaining = Math.max(0, before.quietSeconds() + before.lightOffDelaySeconds() - (now - start) / 1000);
+                if (remaining == 0 && gateway.studioLight(merchant, store, false)) {
                     cache.delete(key);
                     remaining = null;
                 }
             }
+        } else if (person != null) {
+            cache.delete(key);
         }
         return new State(person == null ? before : studio.snapshot(merchant, store, entry),
-                camera != null, remaining, gateway.isPresent(), studio.events(merchant,store,entry), java.time.Instant.now());
+                camera != null, remaining, gateway.supportsProtocol(), studio.events(merchant,store,entry), java.time.Instant.now());
     }
 
     @Transactional
@@ -84,7 +83,7 @@ public class StudioService {
         limiter.check("studio-light", Long.toString(CurrentIdentity.admin().id()), 30, 60);
         long merchant = CurrentIdentity.merchantId(), store = Ids.parse(storeId);
         Long generation = studio.lock(merchant,store);
-        if (studio.switchLight(merchant,store,on) == 0) {
+        if (!gateway.studioLight(merchant, store, on)) {
             throw new BusinessException(on ? ErrorCode.STATE_CONFLICT : ErrorCode.LIGHT_OFF_UNSAFE);
         }
         cache.delete("studio:quiet:" + merchant + ":" + store + ":" + generation);

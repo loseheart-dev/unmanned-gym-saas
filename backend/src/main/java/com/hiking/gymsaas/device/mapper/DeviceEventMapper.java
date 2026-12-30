@@ -70,11 +70,23 @@ public interface DeviceEventMapper extends BaseMapper<DeviceEvent> {
         """)
     int review(long id);
 
+    // 测试在场期间暂缓关灯，保留原任务。离场后仍按原代际、监控和在场状态重新判断。
+    String NO_STUDIO_OCCUPANT = """
+        AND (op.action<>'LIGHT_OFF' OR NOT EXISTS (
+          SELECT 1 FROM visit_session v JOIN visit_order vo ON vo.visit_id=v.id
+          JOIN booking_order o ON o.id=vo.order_id
+          WHERE v.store_id=op.store_id AND v.status='IN_STORE' AND o.rule_snapshot->>'studioGate' IS NOT NULL))
+        """;
+
     @org.apache.ibatis.annotations.Update("""
         WITH decision AS (SELECT op.id,CASE WHEN s.light_mode<>'AUTO' OR d.status<>'ACTIVE' OR s.light_generation<>op.generation
-             OR (op.action='LIGHT_OFF' AND (s.message_health<>'HEALTHY' OR s.last_human_alarm_at IS NULL
-               OR s.last_human_alarm_at>op.created_at-INTERVAL '15 MINUTE'
-               OR s.last_message_observed_at IS NULL OR s.last_message_observed_at<op.created_at
+             OR (op.action='LIGHT_OFF' AND (s.message_health<>'HEALTHY'
+               OR s.last_human_alarm_at>op.created_at
+               OR s.last_message_observed_at IS NULL OR s.last_message_observed_at<LOCALTIMESTAMP(3)-INTERVAL '7 seconds'
+               OR COALESCE(GREATEST(s.observation_since,s.last_human_alarm_at),LOCALTIMESTAMP(3))
+                    >s.last_message_observed_at-(s.quiet_seconds+s.light_off_delay_seconds)*INTERVAL '1 second'
+               OR EXISTS(SELECT 1 FROM device_operation done WHERE done.device_id=op.device_id
+                    AND done.id<>op.id AND done.action='LIGHT_OFF' AND done.status='SUCCEEDED' AND done.executed_at>=op.created_at)
                OR EXISTS(SELECT 1 FROM visit_session v WHERE v.store_id=s.id AND (v.status='IN_STORE' OR v.review_required=TRUE))
                OR NOT EXISTS(SELECT 1 FROM device c WHERE c.store_id=s.id AND c.device_type='CAMERA'
                  AND c.status='ACTIVE' AND c.online_status='ONLINE'))) THEN 'SUPERSEDED'
@@ -84,6 +96,7 @@ public interface DeviceEventMapper extends BaseMapper<DeviceEvent> {
           JOIN device d ON d.id=op.device_id AND d.provider='MOCK'
           WHERE op.id=#{id} AND op.status='PENDING' AND op.next_attempt_at<=LOCALTIMESTAMP(3)
           AND op.action IN ('LIGHT_ON','LIGHT_OFF') AND op.request_summary->>'source'='VISIT'
+        """ + NO_STUDIO_OCCUPANT + """
         )
         UPDATE device_operation op SET status=outcome,
           executed_at=CASE WHEN outcome='SUCCEEDED' THEN LOCALTIMESTAMP(3) END,received_at=LOCALTIMESTAMP(3)
@@ -92,9 +105,11 @@ public interface DeviceEventMapper extends BaseMapper<DeviceEvent> {
     int applyMockLight(long id);
 
     @Select("""
-        SELECT id FROM device_operation WHERE status='PENDING' AND next_attempt_at<=LOCALTIMESTAMP(3)
+        SELECT id FROM device_operation op WHERE status='PENDING' AND next_attempt_at<=LOCALTIMESTAMP(3)
         AND action IN ('LIGHT_ON','LIGHT_OFF') AND request_summary->>'source'='VISIT'
-        AND request_summary->>'provider'='MOCK' ORDER BY next_attempt_at,id LIMIT 100
+        AND request_summary->>'provider'='MOCK'
+        """ + NO_STUDIO_OCCUPANT + """
+        ORDER BY next_attempt_at,id LIMIT 100
         """)
     java.util.List<Long> readyLights();
 

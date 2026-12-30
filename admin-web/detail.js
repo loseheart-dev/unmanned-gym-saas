@@ -49,7 +49,7 @@ export function applicable(op,row){
 const highlights={
  devices:['batteryPercent','observedAt'],stores:['capacity','slotPriceCent'],
  orders:['baseAmountCent','benefitType'],visits:['entryAt','exitAt','authorizedEndAt'],
- payments:['amountCent','kind'],customers:['creditScore','outstandingCent'],
+ payments:['amountCent','kind'],customers:['totalSpendCent','creditScore','outstandingCent'],
  'card-products':['priceCent','validDays','totalCount'],'member-cards':['remainingCount','validTo'],
  'review-tasks':['storeId','createdAt'],'device-operations':['action','acceptedAt'],
  'device-events':['deviceId','occurredAt'],'audit-events':['actorType','occurredAt'],
@@ -92,7 +92,11 @@ export function layout(path,row){
   if(fields.length)sections.push({name,fields})
  }
  if(['devices','device-events'].includes(kind))group(...groups[0])
- if(kind==='stores')group(...groups[1])
+ if(kind==='stores'){
+  group(...groups[1])
+  group('通行与预约',['slotMinutes','entryGraceMinutes','exitGraceMinutes','noShowPenalty','noShowLimit'])
+  group('离场与灯控',['inactivityMinutes','quietSeconds','lightOffDelaySeconds'])
+ }
  if(kind==='orders')group(...groups[2])
  if(kind==='visits'||kind==='settlements')group(...groups[3])
  if(kind==='settlements'||kind==='stores')group(...groups[4])

@@ -1,0 +1,12 @@
+.shade,.scrim{position:fixed;inset:0;z-index:100}
+.scrim{background:rgba(0,0,0,.68)}
+.editor{position:absolute;bottom:0;left:0;right:0;z-index:101;box-sizing:border-box;max-height:94vh;overflow:auto;margin:auto;max-width:560px;padding:21px 18px calc(19px + env(safe-area-inset-bottom));background:#202024;color:#fafafa;border-radius:18px 18px 0 0;border-top:1px solid #36363a}
+.heading{font-size:19px;font-weight:600}
+.action::after{border:none}
+.actions,.field{display:flex;align-items:center;gap:9px}
+.actions{margin-top:19px}
+.action{flex:1;padding:0;margin:0;background:#2c2c31;color:#fafafa;border:0;border-radius:10px;font-size:15px;font-weight:550;line-height:46px;min-height:46px}
+.editor .primary{background:#ff865a;color:#20130d}
+.field{margin-top:16px;padding:9px 0;border-bottom:1px solid #38383b;font-size:14px}
+.nickname{border:0;flex:1;min-width:0;text-align:right;background:transparent;color:#fafafa;font-size:14px;min-height:33px;line-height:normal;margin:0;padding:0;font-weight:400}
+.problem{margin-top:11px;font-size:13px;color:#ff906f}

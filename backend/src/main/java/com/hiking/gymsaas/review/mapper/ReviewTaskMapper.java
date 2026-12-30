@@ -51,26 +51,26 @@ public interface ReviewTaskMapper extends BaseMapper<ReviewTaskEntity> {
                        @Param("evidence") String evidence, @Param("now") LocalDateTime now);
 
     /** 14.7：未决/未知撤权与开门命令仍然存在时不得关闭待办。 */
-    @Select("SELECT COUNT(*) FROM device_operation WHERE merchant_id = #{merchantId} "
+    @Select("SELECT COUNT(*) FROM (SELECT 1 FROM device_operation WHERE merchant_id = #{merchantId} "
             + "AND status IN ('PENDING','RUNNING','UNKNOWN') "
             + "AND (order_id = #{orderId} OR visit_id = #{visitId} OR "
-            + "(CAST(#{orderId} AS text) IS NULL AND CAST(#{visitId} AS text) IS NULL AND user_id = #{userId})) FOR UPDATE")
+            + "(CAST(#{orderId} AS text) IS NULL AND CAST(#{visitId} AS text) IS NULL AND user_id = #{userId})) FOR UPDATE) locked_rows")
     long pendingDependencies(@Param("merchantId") long merchantId, @Param("orderId") Long orderId,
                              @Param("visitId") Long visitId, @Param("userId") Long userId);
 
     /** 14.7：卡退款仍在处理中时不得关闭退款待办。 */
-    @Select("SELECT COUNT(*) FROM member_card WHERE merchant_id = #{merchantId} "
-            + "AND id = #{cardId} AND status = 'REFUND_PENDING' FOR UPDATE")
+    @Select("SELECT COUNT(*) FROM (SELECT 1 FROM member_card WHERE merchant_id = #{merchantId} "
+            + "AND id = #{cardId} AND status = 'REFUND_PENDING' FOR UPDATE) locked_rows")
     long cardRefundPending(@Param("merchantId") long merchantId, @Param("cardId") long cardId);
 
     /** 14.7：人脸资料删除仍在处理中时不得关闭删除待办。 */
-    @Select("SELECT COUNT(*) FROM face_profile WHERE merchant_id = #{merchantId} "
-            + "AND user_id = #{userId} AND status = 'DELETE_PENDING' FOR UPDATE")
+    @Select("SELECT COUNT(*) FROM (SELECT 1 FROM face_profile WHERE merchant_id = #{merchantId} "
+            + "AND user_id = #{userId} AND status = 'DELETE_PENDING' FOR UPDATE) locked_rows")
     long faceDeletePending(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
     /** 14.7：在场核验类待办在顾客仍 IN_STORE 时不得关闭。 */
-    @Select("SELECT COUNT(*) FROM visit_session WHERE merchant_id = #{merchantId} "
-            + "AND id = #{visitId} AND status = 'IN_STORE' FOR UPDATE")
+    @Select("SELECT COUNT(*) FROM (SELECT 1 FROM visit_session WHERE merchant_id = #{merchantId} "
+            + "AND id = #{visitId} AND (status = 'IN_STORE' OR (exit_source='CAMERA_INFERRED' AND review_required)) FOR UPDATE) locked_rows")
     long visitInStore(@Param("merchantId") long merchantId, @Param("visitId") long visitId);
 
     @Select("SELECT id, merchant_id, store_id, device_id, processing_status FROM device_event "

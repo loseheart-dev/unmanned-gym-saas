@@ -112,7 +112,8 @@ async function send(url,options,current,signingIn=false){
    throw Error(message||'登录服务暂时不可用，请稍后重试')
   }
   const errors=result.fieldErrors?.map(e=>label(e.field?.split('.').pop())+' '+e.message).join('，')
-  throw Error([errors||result.message||'服务不可用 HTTP '+response.status,result.requestId].filter(Boolean).join(' · '))
+  const message=[errors||result.message||'服务不可用 HTTP '+response.status,result.requestId].filter(Boolean).join(' · ')
+  throw Object.assign(Error(message),{status:response.status})
  }
  return {data:result.data,etag:response.headers.get('etag')||result.data?.etag,accepted:response.status===202}
 }

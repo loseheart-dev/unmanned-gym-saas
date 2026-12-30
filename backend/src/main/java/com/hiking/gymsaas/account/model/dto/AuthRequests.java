@@ -26,7 +26,12 @@ public final class AuthRequests {
                                 Boolean skipProfile) {
         @Override public String toString() { return "ProfileUpdate[REDACTED]"; }
     }
-    public record PhoneBinding(@NotBlank @Size(max = 512) @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String phoneCode) {
+    public record BindingNumber(@NotBlank @Pattern(regexp = "^1[3-9][0-9]{9}$") String phone) {
+        @Override public String toString() { return "BindingNumber[REDACTED]"; }
+    }
+    public record PhoneBinding(@NotBlank @Size(max = 512) @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String phoneCode,
+                               @Pattern(regexp = "^1[3-9][0-9]{9}$") String phone,
+                               @Size(max = 36) String challengeId) {
         @Override public String toString() { return "PhoneBinding[credentials=REDACTED]"; }
     }
 

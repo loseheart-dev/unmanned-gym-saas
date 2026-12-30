@@ -1,4 +1,6 @@
 <script setup>
+import ReferenceNo from './ReferenceNo.vue'
+import RecordTable from './RecordTable.vue'
 import {computed,ref,inject,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {CircleCheck, RefreshCw, Search, Wallet, Activity, Store, ListChecks} from '@lucide/vue'
 import {ElMessage} from 'element-plus'
@@ -33,7 +35,10 @@ const paged=op.params.some(f=>f.name==='page')
 const result=ref(),error=ref(''),loading=ref(false),trend=ref([]),pending=ref([]),trendError=ref('')
 const record=computed(()=>result.value?.data)
 const rows=computed(()=>record.value?.items||record.value?.buckets||(Array.isArray(record.value)?record.value:null))
-const columns=computed(()=>columnsFor(p,rows.value))
+const columns=computed(()=>({
+ ...Object.fromEntries(columnsFor(p,rows.value).map(k=>[k,k==='evidenceSummary'?'异常情况':label(k)])),
+ rowAction:'操作'
+}))
 const taskNote=row=>row.evidenceSummary?.match(/(?:^|; )note=(.*?)(?=; [a-zA-Z]+=|$)/)?.[1]||show('summary',row.summary)
 const occupancy=ref(), heatError=ref(''), taskError=ref('')
 const cellValue=(k,row)=>{
@@ -52,6 +57,13 @@ const child=ref(),focus=ref(),childIds=ref({}),drawer=ref(false)
 const action=ref(),dialog=ref(false),values=ref({}),saving=ref(false),problem=ref(''),receipt=ref(),preview=ref()
 let key,tag,previous
 const context=ref({})
+const editRules=computed(()=>action.value?.p.endsWith('/rule-preview'))
+const applyRules=route('stores/{storeId}/rules','put')
+const advancedNames=['noShowPenalty','noShowLimit','inactivityMinutes','quietSeconds','lightOffDelaySeconds']
+const advanced=computed(()=>action.value?.fields.filter(f=>advancedNames.includes(f.name))||[])
+const shownFields=computed(()=>action.value?.fields.filter(f=>!advancedNames.includes(f.name)&&
+ !(f.name==='expectedUpdatedAt'&&values.value.expectedUpdatedAt)&&
+ !(action.value.p.endsWith('/departure-confirmation')&&['expectedSettlementVersion','visitId'].includes(f.name)&&values.value[f.name]!=null))||[])
 const base=p.split('/')[0]
 const detail=routes.find(o=>o.m==='get'&&o.p.startsWith(p+'/{')&&o.p.endsWith('}')&&allowed(o))
 const integration=route('integrations/ezviz/{accountRef}/status')
@@ -60,7 +72,7 @@ const candidates=routes.filter(o=>!o.p.endsWith('/handoff')&&o.m!=='delete'&&all
  (o.p.startsWith(p+'/')&&!o.p.slice(p.length+1).includes('/')&&!o.p.endsWith('}')&&
  !['merchant/credit','merchant/credit-events'].includes(o.p))))
 const links=computed(()=>{
- const available=candidates.filter(o=>applicable(o,record.value))
+ const available=candidates.filter(o=>o!==applyRules&&applicable(o,record.value))
  if(p!=='review-tasks/{taskId}')return available
  const priority=o=>o.p.endsWith('/processing')?0:o.p.endsWith('/resolution')?1:2
  return available.sort((a,b)=>priority(a)-priority(b))
@@ -173,20 +185,23 @@ function start(o,row=record.value,ids=props.ids){
   o={...o,fields:o.fields.map(f=>f.name==='provider'?{...f,e:['EZVIZ']}:f)}
  }
  context.value=ids;tag=row?.etag||result.value?.etag
- reviewing.value=false;action.value=o;problem.value='';key=uid();previous=null
+ reviewing.value=false;preview.value=null;action.value=o;problem.value='';key=uid();previous=null
  const init={}
  for(const f of o.fields){
  const n=f.name
+ if(f.default!=null)init[n]=row?.[n]??f.default
  if(f.type==='array')init[n]=[]
  if(['name','model','address','description','longitude','latitude','images','capacity','cardType','priceCent','totalCount','permissions','role','openTime','closeTime','endsNextDay','is24h','slotPriceCent','overtimePriceCent','overtimeCapCent','defaultEntryDeviceId'].includes(n)&&row?.[n]!=null)init[n]=JSON.parse(JSON.stringify(row[n]))
  if(base==='review-tasks'&&['visitId','orderId','snapshotId'].includes(n)&&row?.[n])init[n]=row[n]
  if(n==='expectedUpdatedAt')init[n]=row?.updatedAt
  if(n==='expectedVersion')init[n]=row?.version
  if(n==='expectedSettlementVersion')init[n]=row?.settlementVersion
+ if(n==='confirmedExitAt'&&row?.suggestedExitAt){
+  const at=Date.parse(row.suggestedExitAt)
+  if(Number.isFinite(at))init[n]=new Date(at+28800000).toISOString().slice(0,23)+'+08:00'
+ }
  if(n==='date')init[n]=query.value.date
  if(n==='storeId')init[n]=query.value.storeId
- if(n==='previewHash')init[n]=preview.value?.previewHash
- if(o.p.endsWith('/rules')&&preview.value?.[n]!=null)init[n]=preview.value[n]
  }
  if(o.p==='devices'&&!studioEnabled.value)init.provider='EZVIZ'
  if(o.p==='staff')init.role='OPERATOR'
@@ -205,7 +220,7 @@ function summaryValue(k,x){
 const summary=computed(()=>{
  const editing=p==='staff/{staffId}'
  const entries=Object.entries({...(editing?{username:record.value.username}:context.value),...values.value})
-  .filter(([k,x])=>!/password/i.test(k)&&x!=null&&x!==''&&!(accessEdit.value&&k==='permissions'))
+  .filter(([k,x])=>k!=='expectedUpdatedAt'&&!/password/i.test(k)&&x!=null&&x!==''&&!(accessEdit.value&&k==='permissions'))
   .map(([k,x])=>[label(k),summaryValue(k,x)])
  if(accessEdit.value){
   const {added,removed}=difference.value
@@ -236,6 +251,18 @@ async function submit(){
  if(base==='staff'&&v.status===record.value?.status&&o.m==='put'){problem.value='账号状态没有变化';return}
  if(base==='staff'&&!v.reason?.trim()){problem.value='请填写操作原因';return}
  if(!reviewing.value){
+  if(editRules.value){
+   saving.value=true
+   try{
+    preview.value=(await call(o,{...context.value,...v},uid(),tag)).data
+    if(!preview.value.canApply){
+     problem.value=preview.value.conflicts?.some(c=>c.reason==='CAPACITY_BELOW_COMMITTED')
+      ?'容量低于已预约人数，请增加容量。':'已有预约与新时段冲突，请保留已预约的时段。'
+     return
+    }
+   }catch(e){problem.value=e.message;return}
+   finally{saving.value=false}
+  }
   reviewing.value=true
   await nextTick()
   backButton.value?.$el.focus()
@@ -252,7 +279,8 @@ async function submit(){
  const fingerprint=JSON.stringify(data,(_,x)=>x instanceof File?[x.name,x.size,x.lastModified]:x)
  if(previous&&previous!==fingerprint)key=uid()
  previous=fingerprint
- let res=await call(o,data,key,tag)
+ if(editRules.value)data.previewHash=preview.value.previewHash
+ let res=await call(editRules.value?applyRules:o,data,key,tag)
  // 上传需要门店编号。创建成功后只补交封面，失败时不允许重复创建。
  if(o.p==='stores'&&o.m==='post'&&photoIndex>=0){
   try{
@@ -267,11 +295,9 @@ async function submit(){
   }
  }
  dialog.value=false
- if(o.p.endsWith('/rule-preview'))preview.value={...v,previewHash:res.data.previewHash}
- else if(o.p.endsWith('/rules'))preview.value=null
  if(o.p==='me/password'||self.value){location.reload();return}
  ElMessage.success(res.accepted?'已受理，请查询最终状态':'提交成功')
- if(res.data&&Object.keys(res.data).length)receipt.value=base==='devices'&&record.value?.provider?{provider:record.value.provider,...res.data}:res.data
+ if(!editRules.value&&res.data&&Object.keys(res.data).length)receipt.value=base==='devices'&&record.value?.provider?{provider:record.value.provider,...res.data}:res.data
  if(base==='stores'&&p!=='stores')refreshStores()
  if(o.m==='delete'){result.value=null;return}
  await load()
@@ -318,10 +344,14 @@ async function submit(){
 <DailyReport v-else-if="p==='reports/daily'" :record="record"/>
 <template v-else-if="rows">
 <Heatmap v-if="p==='reports/occupancy'" :report="record"/>
-<el-table v-else-if="!inventory" :data="rows" @row-click="inspect" :empty-text="p==='review-tasks'?'暂无符合条件的异常任务':'暂无记录'" highlight-current-row>
-<el-table-column v-for="k in columns" :key="k" :label="k==='evidenceSummary'?'异常情况':label(k)" :min-width="k==='evidenceSummary'?260:/At$/.test(k)?185:k==='date'?122:p.startsWith('reports/')||p==='review-tasks'?106:145" :align="/Cent$|Count$|Rate$/.test(k)?'right':'left'" show-overflow-tooltip><template #default="{row}"><span :class="{signal:k==='status'}">{{cellValue(k,row)}}</span></template></el-table-column>
-<el-table-column fixed="right" label="操作" width="86"><template #default><button>详情</button></template></el-table-column>
-</el-table>
+<RecordTable v-else-if="!inventory" :rows="rows" :columns="columns" @row-click="inspect"
+ :empty-text="p==='review-tasks'?'暂无符合条件的异常任务':'暂无记录'">
+ <template #default="{row,field}">
+  <ReferenceNo v-if="field.endsWith('No')" :value="row[field]"/>
+  <span v-else :class="{signal:field==='status'}">{{cellValue(field,row)}}</span>
+ </template>
+ <template #rowAction><button type="button" class="details-link">详情</button></template>
+</RecordTable>
 <el-pagination v-if="paged&&Number(record.total)>0" layout="total, prev, pager, next" v-model:current-page="query.page" :page-size="20" :total="Number(record.total)" @current-change="load()"/>
 </template>
 <Details v-else :record="record" :resource="p">
@@ -356,12 +386,17 @@ async function submit(){
  :title="action&&caption(action)" :width="accessEdit?'min(600px,94vw)':'min(496px,94vw)'"  :close-on-click-modal="false" :show-close="!saving"
  :close-on-press-escape="!saving" @closed="values={}">
  <form class="edit" @submit.prevent="submit">
+  <p class="access-warning" v-if="action.p.endsWith('/departure-confirmation')&&record?.suggestedExitAt">核对回放后确认离场时间。提交后将按确认时间结算并处理退款。</p>
   <p class="access-warning" v-if="p==='staff/{staffId}'&&action.m==='patch'">独立授权会清除原岗位，未结任务将退回队列。{{values.role==='ADMIN'?'管理员将获得全部门店权限。':'保留现有门店范围。'}}</p>
   <p class="access-warning" v-if="p==='staff/{staffId}'&&values.status==='DISABLED'">停用后未结任务将退回队列。</p>
   <p class="access-warning" v-if="action.p.endsWith('/manual-cancellation')">{{record.status==='RESERVED'?'商家主动取消已确认预约，取消完成后商家信用扣 2 分。':'未付款预约取消后释放名额，不扣信用分。'}}</p>
   <p class="access-warning" v-if="action.p==='orders/{orderId}/cancellation'">仅用于已核实的故障。取消后将关闭关联复核任务，不扣商家信用分。</p>
   <div v-show="!reviewing" class="form-fields">
-   <template v-for="f in action.fields" :key="f.name">
+   <template v-for="f in shownFields" :key="f.name">
+    <details v-if="f.name==='reason'&&advanced.length" class="rule-more">
+     <summary>爽约、离场与灯控</summary>
+     <div class="rule-grid"><Field v-for="item in advanced" :key="item.name" :f="item" :resource="p" v-model="values[item.name]"/></div>
+    </details>
     <div v-if="f.name==='role'" class="field">
      <span>角色</span>
      <el-radio-group :model-value="values.role" aria-label="角色" @update:model-value="selectRole">
@@ -374,6 +409,7 @@ async function submit(){
    </template>
   </div>
   <template v-if="reviewing">
+   <p v-if="editRules&&preview" class="access-warning">将更新 {{preview.affectedUnsoldSlots}} 个未售时段，已售订单沿用原规则。<template v-if="preview.uncoveredMinutes">每天剩余 {{preview.uncoveredMinutes}} 分钟不开放预约。</template></p>
    <dl v-if="summary.length" class="facts"><div v-for="([key,value],i) in summary" :key="i"><dt>{{key}}</dt><dd v-if="Array.isArray(value)" class="grant-diff" :class="{removed:key==='收回权限'}"><span v-for="code in value" :key="code">{{show('permissions',code)}}</span></dd><dd v-else>{{value}}</dd></div></dl>
    <p v-else>确认执行「{{action.title}}」？</p>
    <p v-if="p==='staff/{staffId}'" class="access-warning">{{self?'提交后你将退出登录。':'提交后该员工需重新登录。'}}{{values.status==='DISABLED'?'停用后将无法登录。':''}}{{values.role==='OPERATOR'&&record.role==='ADMIN'?'该账号将失去管理员专属权限。':''}}</p>
@@ -382,8 +418,8 @@ async function submit(){
   <p v-if="problem" role="alert">{{problem}}</p>
   <footer>
    <el-button ref="backButton" :disabled="saving" @click="reviewing?reviewing=false:dialog=false">{{reviewing?'返回修改':'取消'}}</el-button>
-   <el-button v-if="reviewing" :type="action.m==='delete'?'danger':'primary'" native-type="submit" :loading="saving">确认提交</el-button>
-   <el-button v-else type="primary" native-type="submit">核对信息</el-button>
+   <el-button v-if="reviewing" :type="action.m==='delete'?'danger':'primary'" native-type="submit" :loading="saving">{{editRules?'保存规则':'确认提交'}}</el-button>
+   <el-button v-else type="primary" native-type="submit" :loading="saving">{{editRules?'预览变更':'核对信息'}}</el-button>
   </footer>
  </form>
 </el-dialog>
@@ -391,3 +427,12 @@ async function submit(){
 <Details v-else :record="receipt"/></el-dialog>
 </section>
 </template>
+
+<style scoped>
+.details-link{color:var(--ink-2);padding:3px 0}
+.details-link:hover,.details-link:focus-visible{color:var(--signal)}
+.rule-more{grid-column:1/-1;border-top:1px solid var(--hair-2);padding-top:12px}
+.rule-more summary{cursor:pointer;font-size:14px;font-weight:550;color:var(--ink)}
+.rule-grid{display:grid;gap:13px;grid-template-columns:repeat(2,minmax(0,1fr));padding-top:14px}
+@media(max-width:520px){.rule-grid{grid-template-columns:1fr}}
+</style>

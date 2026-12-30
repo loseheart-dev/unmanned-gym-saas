@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.visit.service.impl;
 
+import com.hiking.gymsaas.device.service.DeviceGateway;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +51,7 @@ public class VisitServiceImpl implements VisitService {
     private static final long DEFAULT_OVERTIME_PRICE = 100L;
     private static final long DEFAULT_OVERTIME_CAP = 3000L;
 
+    private final DeviceGateway gateway;
     private final VisitMapper visits;
     private final VisitSettlementMapper settlements;
     private final SettlementRevisionMapper revisions;
@@ -65,7 +67,9 @@ public class VisitServiceImpl implements VisitService {
     public VisitServiceImpl(VisitMapper visits, VisitSettlementMapper settlements,
                             SettlementRevisionMapper revisions, AccessMapper access,
                             DeviceOperationMapper operations, BookingOrderMapper orders, BookingMapper booking,
-                            IdempotencyService idempotency, ObjectMapper json, com.hiking.gymsaas.payment.service.PaymentService payments, com.hiking.gymsaas.booking.service.impl.PaidCancellation credentialTargets) {
+                            IdempotencyService idempotency, ObjectMapper json, com.hiking.gymsaas.payment.service.PaymentService payments, com.hiking.gymsaas.booking.service.impl.PaidCancellation credentialTargets,
+            DeviceGateway gateway) {
+        this.gateway = gateway;
         this.payments = payments;
         this.credentialTargets = credentialTargets;
         this.visits = visits;
@@ -111,11 +115,10 @@ public class VisitServiceImpl implements VisitService {
                     var merchant = access.merchant(order.getMerchantId());
                     boolean admissionAllowed = admissionAllowed(order, store, merchant);
                     if (!"RESERVED".equals(order.getStatus()) || !admissionAllowed
-                            || !DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())) {
+                            || !DeviceRules.openWindow(now, order)) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
-                    boolean canConfirm = DeviceRules.canConfirmEntry(operation.getStatus(), order.getStatus(),
-                            operation.getExecutedAt(), order.getStartAt(), order.getEndAt(), admissionAllowed, now);
+                    boolean canConfirm = DeviceRules.canConfirmEntry(operation.getStatus(), order, operation.getExecutedAt(), admissionAllowed, now);
                     if (!canConfirm || !access.validReceipt(operation,now)) throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     if (visits.lockActiveVisit(userId, order.getStoreId()) != null) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
@@ -211,7 +214,7 @@ public class VisitServiceImpl implements VisitService {
         access.lockCustomer(user);
         var order = access.lockOrder(operation.getOrderId(), user);
         if (!"OPEN".equals(operation.getAction()) || !"SUCCEEDED".equals(operation.getStatus()) || executed == null ||
-                order == null || !DeviceRules.openWindow(executed,order.getStartAt(),order.getEndAt()) ||
+                order == null || !DeviceRules.openWindow(executed, order) ||
                 !admissionAllowed(order,access.store(order.getStoreId()),access.merchant(order.getMerchantId()))) return false;
         if (!access.validReceipt(operation,executed)) return false;
         var visit = visits.lockActiveVisit(user, order.getStoreId());
@@ -245,7 +248,7 @@ public class VisitServiceImpl implements VisitService {
         if (active != null) {
             var used = visits.usedOrderIds(active.getId());
             if (used.isEmpty() || used.get(0) != orderId ||
-                    !DeviceRules.openWindow(occurredAt, order.getStartAt(), order.getEndAt())) {
+                    !DeviceRules.openWindow(occurredAt, order)) {
                 throw new BusinessException(ErrorCode.STATE_CONFLICT);
             }
             if ("DEVICE".equals(active.getEntrySource()) && active.getEntryAt().equals(occurredAt)) return view(active);
@@ -265,7 +268,7 @@ public class VisitServiceImpl implements VisitService {
         var merchant = access.merchant(order.getMerchantId());
         boolean admissionAllowed = admissionAllowed(order, store, merchant);
         if (!"RESERVED".equals(order.getStatus()) || !admissionAllowed
-                || !DeviceRules.openWindow(occurredAt, order.getStartAt(), order.getEndAt())) {
+                || !DeviceRules.openWindow(occurredAt, order)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
         // 事件时间与服务器时间差在 2 分钟内才采用设备发生时间（Q057）
@@ -325,13 +328,11 @@ public class VisitServiceImpl implements VisitService {
         visit.setStatus("IN_STORE");
         visit.setReviewRequired(false);
         visits.insert(visit);
-        visits.advanceLightGeneration(visit.getStoreId());
-        visits.supersedeLightTargets(visit.getStoreId());
-        visits.lightTargets(visit.getStoreId(),visit.getId(),"LIGHT_ON");
         if (visits.markOrderInUse(order.getId()) != 1 || visits.beginUse(visit.getId(),order.getId(),entryAt) != 1) {
             throw new IllegalStateException("Could not record use of the entry order");
         }
 
+        updateLights(visit, "LIGHT_ON");
         var settlement = new VisitSettlement();
         settlement.setMerchantId(order.getMerchantId());
         settlement.setStoreId(order.getStoreId());
@@ -348,15 +349,25 @@ public class VisitServiceImpl implements VisitService {
         return visit;
     }
 
+    private void updateLights(VisitSession visit, String action) {
+        long store = visit.getStoreId(), id = visit.getId();
+        gateway.visitLight(store, id, action);
+    }
+
     private VisitViews.FinishResult finishCore(VisitSession visit, LocalDateTime exitAt, String exitSource,
                                                boolean reviewRequired) {
         var settlement = visits.lockSettlement(visit.getId());
-        if (!"IN_STORE".equals(visit.getStatus())) {
+        boolean correcting = "MERCHANT_REVIEW".equals(exitSource) && pendingInference(visit);
+        if (!"IN_STORE".equals(visit.getStatus()) && !correcting) {
             return new VisitViews.FinishResult(view(visit), settlementView(visit, settlement));
         }
         boolean missingCoverage = visits.usedOrderIds(visit.getId()).isEmpty();
-        reviewRequired = reviewRequired || missingCoverage || Boolean.TRUE.equals(visit.getReviewRequired());
-        if (!missingCoverage) finishUsedOrders(visit, exitAt);
+        reviewRequired = reviewRequired || missingCoverage || (!correcting && Boolean.TRUE.equals(visit.getReviewRequired()));
+        if (correcting) {
+            if (settlement == null || !"REVIEW_REQUIRED".equals(settlement.getStatus())
+                    || visits.correctInferredUse(visit.getId(),exitAt)!=1) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            settlement.setVersion(settlement.getVersion()+1);
+        } else if (!missingCoverage) finishUsedOrders(visit, exitAt);
         if (missingCoverage) visits.reviewCoverage(visit.getId());
         var lastOrder = visit.getLastOrderId() == null ? null : orders.selectById(visit.getLastOrderId());
         long price = DEFAULT_OVERTIME_PRICE;
@@ -366,7 +377,7 @@ public class VisitServiceImpl implements VisitService {
             if (rule.hasNonNull("overtimePriceCent")) price = rule.get("overtimePriceCent").asLong();
             if (rule.hasNonNull("overtimeCapCent")) cap = rule.get("overtimeCapCent").asLong();
         }
-        long minutes = VisitRules.overtimeMinutes(visit.getAuthorizedEndAt(), exitAt);
+        long minutes = VisitRules.overtimeMinutes(VisitRules.billingEnd(visit.getAuthorizedEndAt(), rule), exitAt);
         long amount = VisitRules.overtime(minutes, price, cap).amountCent();
         long paid = visits.netPaidForVisit(visit.getId());
         long totalDue = amount;
@@ -394,10 +405,9 @@ public class VisitServiceImpl implements VisitService {
         if (!reviewRequired && !payments.planBaseRefunds(visit.getMerchantId(),visit.getUserId(),visit.getId(),refunds,prepaid)) {
             reviewRequired=true;
         }
-        visits.leave(visit.getId(),exitAt,exitSource,reviewRequired);
-        visits.advanceLightGeneration(visit.getStoreId());
-        visits.supersedeLightTargets(visit.getStoreId());
-        visits.lightTargets(visit.getStoreId(),visit.getId(),"LIGHT_OFF");
+        if (visits.leave(visit.getId(),exitAt,exitSource,reviewRequired)!=1)
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        updateLights(visit, "LIGHT_OFF");
         String status = VisitRules.settlementStatus(reviewRequired, remaining);
         if (settlement == null) {
             settlement = new VisitSettlement();
@@ -413,6 +423,7 @@ public class VisitServiceImpl implements VisitService {
         settlement.setAdjustmentCent(0L);
         settlement.setPaidCent(paid);
         var snapshot=finalSnapshot(visit,lastOrder,exitAt,price,cap,minutes,amount,paid,status,exitSource);
+        snapshot.put("settlementVersion",settlement.getVersion());
         snapshot.put("basePricingMode",modes.size()>1 ? "MIXED" : modes.stream().findFirst().orElse("FIXED_SLOT"));
         snapshot.put("baseQuoteAt",at(exitAt).toString());
         snapshot.put("baseOrderCharges",charges);
@@ -431,10 +442,11 @@ public class VisitServiceImpl implements VisitService {
         revision.setStoreId(visit.getStoreId());
         revision.setUserId(visit.getUserId());
         revision.setSettlementId(settlement.getId());
-        revision.setVersion(1L);
+        revision.setVersion(settlement.getVersion());
         revision.setTotalDueCent(totalDue);
         revision.setCalculationSnapshot(settlement.getCalculationSnapshot());
-        revision.setReason("结束锻炼自动结算");
+        revision.setReason(correcting ? "商家复核推断离场" : "CAMERA_INFERRED".equals(exitSource)
+                ? "推断离场，待复核" : "结束锻炼自动结算");
         revisions.insert(revision);
 
         var reloaded = visits.visit(visit.getId());
@@ -492,6 +504,8 @@ public class VisitServiceImpl implements VisitService {
         snapshot.put("rounding", "CEIL_MINUTE");
         snapshot.put("source", source);
         snapshot.put("status", status);
+        snapshot.put("exitGraceMinutes", lastOrder == null || lastOrder.getRuleSnapshot() == null ? 0
+                : lastOrder.getRuleSnapshot().path("exitGraceMinutes").asInt(0));
         snapshot.put("lastOrderRule", lastOrder == null ? null : lastOrder.getRuleSnapshot());
         return snapshot;
     }
@@ -506,7 +520,7 @@ public class VisitServiceImpl implements VisitService {
         }
         LocalDateTime now = visits.lockedNow();
         if (entryAt == null || entryAt.isAfter(now)
-                || !DeviceRules.openWindow(entryAt, order.getStartAt(), order.getEndAt())) {
+                || !DeviceRules.openWindow(entryAt, order)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
         if (visits.lockActiveVisit(userId, order.getStoreId()) != null) {
@@ -523,6 +537,22 @@ public class VisitServiceImpl implements VisitService {
         return visit.getId();
     }
 
+    private static boolean pendingInference(VisitSession visit) {
+        return "LEFT".equals(visit.getStatus()) && "CAMERA_INFERRED".equals(visit.getExitSource())
+                && Boolean.TRUE.equals(visit.getReviewRequired());
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void inferDeparture(long visitId) {
+        var visit = visits.lockVisit(visitId);
+        if (visit==null || !"IN_STORE".equals(visit.getStatus())) return;
+        var lastSeen = visits.inferredExit(visitId);
+        if (lastSeen==null) return;
+        if (visits.noteInferred(visitId,lastSeen)!=1) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        finishCore(visit,lastSeen,"CAMERA_INFERRED",true);
+    }
+
     @Override
     public long confirmDeparture(long visitId, long merchantId, LocalDateTime exitAt) {
         var visit = visits.lockVisit(visitId);
@@ -530,7 +560,7 @@ public class VisitServiceImpl implements VisitService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         LocalDateTime now = visits.lockedNow();
-        if (!"IN_STORE".equals(visit.getStatus())) {
+        if (!"IN_STORE".equals(visit.getStatus()) && !pendingInference(visit)) {
             throw new BusinessException(ErrorCode.STATE_CONFLICT);
         }
         if (exitAt == null || !exitAt.isAfter(visit.getEntryAt()) || exitAt.isAfter(now)) {
@@ -547,7 +577,8 @@ public class VisitServiceImpl implements VisitService {
                 visit.getMerchantId().toString(), visit.getStoreId().toString(), visit.getUserId().toString(),
                 visit.getStatus(), at(visit.getEntryAt()), at(visit.getExitAt()), visit.getEntrySource(),
                 visit.getExitSource(), at(visit.getAuthorizedEndAt()), visit.getLastOrderId().toString(),
-                used.stream().map(id -> id.toString()).toList(), Boolean.TRUE.equals(visit.getReviewRequired()));
+                used.stream().map(id -> id.toString()).toList(), Boolean.TRUE.equals(visit.getReviewRequired()),
+                visits.exitGrace(visit.getLastOrderId()));
     }
 
     private VisitViews.Settlement settlementView(VisitSession visit, VisitSettlement settlement) {
@@ -566,7 +597,7 @@ public class VisitServiceImpl implements VisitService {
         return new VisitViews.Settlement(settlement.getId().toString(), settlement.getVisitId().toString(),
                 settlement.getVersion(), settlement.getStatus(), "NOT_READY".equals(settlement.getStatus()),
                 at(visit.getEntryAt()), at(visit.getExitAt()), at(visit.getAuthorizedEndAt()),
-                settlement.getOvertimeMinutes() == null ? 0 : settlement.getOvertimeMinutes(), price, cap,
+                snapshot.path("exitGraceMinutes").asInt(0), settlement.getOvertimeMinutes() == null ? 0 : settlement.getOvertimeMinutes(), price, cap,
                 amount, adjustment, totalDue, paid, remaining, 0, basePaid,
                 Boolean.TRUE.equals(visit.getReviewRequired()),snapshot.path("basePricingMode").asText("FIXED_SLOT"),
                 snapshot.hasNonNull("baseQuoteAt") ? OffsetDateTime.parse(snapshot.get("baseQuoteAt").asText()) : at(visit.getExitAt()),

@@ -34,10 +34,13 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.Profile;
 import com.hiking.gymsaas.device.service.DeviceGateway;
-import java.util.Optional;
+import com.hiking.gymsaas.device.mapper.QuickTestMapper;
+import com.hiking.gymsaas.device.model.dto.QuickTestRequest.Scenario;
+import com.hiking.gymsaas.device.service.impl.QuickTestAccess;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.hiking.gymsaas.common.security.DevAccess;
-import com.hiking.gymsaas.booking.mapper.LocalEntryMapper;
 import org.springframework.stereotype.Service;
 
 /**
@@ -50,10 +53,11 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class OrderServiceImpl implements OrderService {
-    private final Optional<DeviceGateway> gateway;
+    private final QuickTestAccess quickAccess;
+    private final QuickTestMapper quickTests;
+    private final DeviceGateway gateway;
     private final VisitWindowService windows;
     private final DevAccess dev;
-    private final LocalEntryMapper localEntry;
     private final BookingMapper reader;
     private final BookingOrderMapper orders;
     private final AdminOrderMapper adminOrders;
@@ -72,11 +76,13 @@ public class OrderServiceImpl implements OrderService {
                             CardMapper cards, CardLedgerMapper cardLedger,
                             IdempotencyService idempotency, AuditService audit, ObjectMapper json, PaidCancellation cancellation,
                             com.hiking.gymsaas.booking.mapper.CancellationMapper targets,
-                            DevAccess dev, LocalEntryMapper localEntry, VisitWindowService windows, Optional<DeviceGateway> gateway) {
+                            DevAccess dev, VisitWindowService windows, DeviceGateway gateway,
+                            QuickTestAccess quickAccess, QuickTestMapper quickTests) {
+        this.quickAccess = quickAccess;
+        this.quickTests = quickTests;
         this.gateway = gateway;
         this.windows = windows;
         this.dev = dev;
-        this.localEntry = localEntry;
         this.cancellation = cancellation;
         this.targets = targets;
         this.reader = reader;
@@ -100,6 +106,27 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private IdempotencyService.Outcome<OrderViews.Order> reserve(OrderRequests.Create input, long userId, long slotId) {
+        return reserve(input, userId, slotId, null);
+    }
+
+    private record StudioBooking(Scenario scenario, long gate, Long renewal, LocalDateTime bookedAt) {}
+
+    /** 仅在快速测试事务内使用。历史场景回放预约和支付的时间，不回拨会员资格检查的时钟。 */
+    @PreAuthorize("hasRole('ADMIN')")
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderViews.Order bookStudioTest(long store, long user, long gate, Scenario scenario, LocalDateTime start, int duration) {
+        quickAccess.checkStore(store);
+        long merchant = CurrentIdentity.merchantId();
+        long slot = quickTests.insertSlot(merchant, store, start, duration, false);
+        Long renewal = scenario == Scenario.ENDING ? quickTests.insertSlot(merchant, store, start.plusMinutes(duration), duration, true) : null;
+        var test = new StudioBooking(scenario, gate, renewal, start.minusMinutes(2));
+        var request = new OrderRequests.Create(Long.toString(slot), "TIME_FEE", null);
+        var order = reserve(request, user, slot, test).data();
+        return charge(Ids.parse(order.id()), user, "MOCK", test.bookedAt()).data().order();
+    }
+
+    private IdempotencyService.Outcome<OrderViews.Order> reserve(OrderRequests.Create input, long userId, long slotId,
+                                                                 StudioBooking test) {
         // 先无锁读取归属，再按 transaction_patterns 的顺序加锁并全部当前读复核
         var slotProbe = reader.slotForRead(slotId);
         if (slotProbe == null) throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
@@ -117,7 +144,11 @@ public class OrderServiceImpl implements OrderService {
         // 锁内当前时间：时段开始与支付截止都用同一个时间基准
         LocalDateTime now = reader.lockedNow();
 
-        if (!"OPEN".equals(slot.getStatus()) || !OrderRules.slotInBookingWindow(now, slot.getStartAt())) {
+        var bookedAt = test == null ? now : test.bookedAt();
+        var renewal = test == null && dev.studio()
+                ? quickAccess.openRenewalIfEligible(store.getId(), slotId, userId, input.benefitType())
+                : null;
+        if ((renewal == null && !"OPEN".equals(slot.getStatus())) || !OrderRules.slotInBookingWindow(bookedAt, slot.getStartAt())) {
             throw new BusinessException(ErrorCode.SLOT_UNAVAILABLE);
         }
         var merchant = reader.merchant(merchantId);
@@ -175,20 +206,31 @@ public class OrderServiceImpl implements OrderService {
         order.setBenefitType(benefitType);
         order.setStartAt(slot.getStartAt());
         order.setEndAt(slot.getEndAt());
-        order.setPayDeadline(OrderRules.payDeadline(now, slot.getStartAt()));
+        order.setPayDeadline(OrderRules.payDeadline(bookedAt, slot.getStartAt()));
         // 金额取该时段价格（4.15 可按时段调价），回退门店默认价；客户端永远不能传入金额
         order.setBaseAmountCent("TIME_FEE".equals(benefitType)
                 ? (slot.getPriceCent() != null ? slot.getPriceCent() : OrderRules.baseAmount(store))
                 : 0L);
         order.setOvertimePriceCent(store.getOvertimePriceCent());
         order.setOvertimeCapCent(store.getOvertimeCapCent());
-        order.setRuleSnapshot(json.valueToTree(OrderRules.ruleSnapshot(store, merchant.name())));
+        var snapshot = OrderRules.ruleSnapshot(store, merchant.name());
+        snapshot.put("slotMinutes", java.time.Duration.between(slot.getStartAt(), slot.getEndAt()).toMinutes());
+        if (test != null) {
+            snapshot.put("studioQuickTest", test.scenario().name());
+            snapshot.put("studioGate", Long.toString(test.gate()));
+            if (test.renewal() != null) snapshot.put("studioRenewalSlot", test.renewal().toString());
+        } else if (renewal != null) {
+            snapshot.put("studioQuickParent", Long.toString(renewal.root()));
+            snapshot.put("studioGate", Long.toString(renewal.gate()));
+        }
+        order.setRuleSnapshot(json.valueToTree(snapshot));
         order.setStatus("PENDING_PAYMENT");
         order.setCapacityHeld(true);
         order.setCancelStage("NONE");
         order.setReviewRequired(false);
         order.setMemberCardId(memberCardId);
         orders.insert(order);
+        if (test != null || renewal != null) quickTests.seal(slotId, order.getId());
         return new IdempotencyService.Outcome<>(201, view(order, store.getName(), null));
     }
 
@@ -252,23 +294,9 @@ public class OrderServiceImpl implements OrderService {
         order.setConfirmedAt(now);
         orders.updateById(order);
         windows.refresh(order);
-        provisionLocalEntry(order);
+        gateway.grant(order);
         return new IdempotencyService.Outcome<>(200,
                 new OrderViews.OrderConfirmation(storeView(order), null, true));
-    }
-
-    private void provisionLocalEntry(BookingOrder order) {
-        if (!dev.enabled() && dev.studioAppId() == null) return;
-        for (long device : localEntry.entrances(order, dev.studioAppId(), dev.enabled())) {
-            // 支付可能早于离店后的定时同步。先消费同一模拟凭证的离店目标，避免新窗口被永久跳过。
-            var previous = localEntry.pendingVisitSync(order,device);
-            if (previous != null) targets.confirmMock(previous);
-            localEntry.ensureCredential(order, device);
-            if (localEntry.addWindow(order, device) == 1) {
-                localEntry.activate(order, device);
-                gateway.ifPresent(adapter -> adapter.grant(device, order.getId()));
-            }
-        }
     }
 
     private OrderViews.Order storeView(BookingOrder order) {
@@ -306,6 +334,11 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private IdempotencyService.Outcome<OrderViews.OrderConfirmation> charge(long id, long userId, String channel) {
+        return charge(id, userId, channel, null);
+    }
+
+    private IdempotencyService.Outcome<OrderViews.OrderConfirmation> charge(long id, long userId, String channel,
+                                                                            LocalDateTime studioTime) {
         var probe = orders.selectById(id);
         if (probe == null || !probe.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -314,9 +347,18 @@ public class OrderServiceImpl implements OrderService {
         var order = orders.lockOrderScoped(id, probe.getMerchantId(), userId);
         if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND);
         // 支付边界用锁内 DB 当前时间，与订单行锁串行
-        LocalDateTime now = reader.lockedNow();
+        LocalDateTime now = studioTime == null ? reader.lockedNow() : studioTime;
+        if (order.getRuleSnapshot().has("studioQuickParent") && (!quickAccess.enabled() || !"MOCK".equals(channel))) {
+            throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        }
         boolean zero = order.getBaseAmountCent() == null || order.getBaseAmountCent() == 0;
         if ("PENDING_PAYMENT".equals(order.getStatus())) {
+            // 下单后可能从待支付页恢复，此时原测试到店必须仍可续时。
+            var parent = order.getRuleSnapshot().get("studioQuickParent");
+            if (parent != null && quickTests.privateSlots(order.getStoreId()).stream().noneMatch(s ->
+                    s.active() && s.user() == userId && s.root() == parent.asLong() && order.getSlotId().equals(s.renewal()))) {
+                throw new BusinessException(ErrorCode.STATE_CONFLICT);
+            }
             if (!OrderRules.paymentAllowed(now, order.getPayDeadline())) {
                 throw new BusinessException(ErrorCode.PAYMENT_EXPIRED);
             }
@@ -337,7 +379,7 @@ public class OrderServiceImpl implements OrderService {
                             order.getBaseAmountCent(),channel);
             var reloaded = orders.selectById(id);
             windows.refresh(reloaded);
-            provisionLocalEntry(reloaded);
+            gateway.grant(reloaded);
             return new IdempotencyService.Outcome<>(200, new OrderViews.OrderConfirmation(
                     withStoreNames(List.of(reloaded)).get(0),
                     payment == null ? null : payment(payment), zero));

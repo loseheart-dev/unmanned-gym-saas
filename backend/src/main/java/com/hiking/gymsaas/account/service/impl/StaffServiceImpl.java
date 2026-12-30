@@ -113,6 +113,7 @@ public class StaffServiceImpl implements StaffService {
                     var activeAdmins = mapper.lockActiveAdmins();
                     var staff = mapper.lockStaff(id);
                     if (staff == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+                    if ("mono_demo".equals(staff.getUsername())) throw new BusinessException(ErrorCode.FORBIDDEN);
                     ConfigurationEtags.requireMatch(ifMatch, StaffRules.etag(staff.getRole(),
                             staff.getPermissions(), staff.getStatus()));
                     boolean removesActiveAdmin = StaffRules.isActiveAdmin(staff.getRole(), staff.getStatus())
@@ -147,6 +148,7 @@ public class StaffServiceImpl implements StaffService {
                     var activeAdmins = mapper.lockActiveAdmins();
                     var staff = mapper.lockStaff(id);
                     if (staff == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+                    if ("mono_demo".equals(staff.getUsername())) throw new BusinessException(ErrorCode.FORBIDDEN);
                     ConfigurationEtags.requireMatch(ifMatch, StaffRules.etag(staff.getRole(),
                             staff.getPermissions(), staff.getStatus()));
                     boolean disablesActiveAdmin = StaffRules.STATUS_DISABLED.equals(input.status())
@@ -181,6 +183,7 @@ public class StaffServiceImpl implements StaffService {
                 StaffRules.resetFingerprint(input, fingerprintKey), AuthViews.Accepted.class, () -> {
                     var staff = mapper.lockStaff(id);
                     if (staff == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+                    if ("mono_demo".equals(staff.getUsername())) throw new BusinessException(ErrorCode.FORBIDDEN);
                     if (mapper.resetPassword(id, passwordEncoder.encode(input.newPassword())) != 1) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }

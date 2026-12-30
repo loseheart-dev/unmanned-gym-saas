@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.device.service.impl;
 
+import com.hiking.gymsaas.config.SchemaBootstrap;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hiking.gymsaas.common.exception.BusinessException;
@@ -8,7 +9,6 @@ import com.hiking.gymsaas.common.security.AuthRateLimiter;
 import com.hiking.gymsaas.common.security.CurrentIdentity;
 import com.hiking.gymsaas.device.mapper.AccessMapper;
 import com.hiking.gymsaas.device.model.entity.Device;
-import com.hiking.gymsaas.device.service.DeviceGateway;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -32,7 +32,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Profile("(mock-demo | local) & !prod & !production & !real & !bootstrap")
 @ConditionalOnProperty(name="app.studio.protocol",havingValue="true")
 @RequiredArgsConstructor
-public class StudioGateway implements DeviceGateway {
+public class StudioGateway {
+    private final SchemaBootstrap schema;
     private final com.hiking.gymsaas.common.security.DevAccess dev;
     private final com.hiking.gymsaas.operation.service.AuditService audit;
     private final StudioProtocol protocol;
@@ -56,7 +57,6 @@ public class StudioGateway implements DeviceGateway {
     private static final String DELETE="smartlock/tmppwd/delete";
     private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    @Override
     public void open(long device,long operation) {
         db.update("""
             INSERT INTO simulator_delivery(device_id,kind,reference_id,dedup_key)
@@ -64,7 +64,6 @@ public class StudioGateway implements DeviceGateway {
             """,device,operation,"OPEN:"+operation);
     }
 
-    @Override
     public void grant(long device,long order) {
         db.update("""
             INSERT INTO simulator_pass(device_id,order_id)
@@ -74,7 +73,6 @@ public class StudioGateway implements DeviceGateway {
             """,device,order);
     }
 
-    @Override
     public void activity(long camera) {
         push(camera,"HUMAN_ALARM","CAM:"+Instant.now().getEpochSecond()/10,10005,Map.of());
     }
@@ -91,16 +89,20 @@ public class StudioGateway implements DeviceGateway {
     }
 
     // Release a slot when the order ends, is cancelled, or the single use is consumed.
-    private void reconcile() {
+    void revokeOrder(Long order) {
         db.update("""
             WITH expired AS (
               UPDATE simulator_pass p SET state='REMOVING' FROM booking_order o
-              WHERE o.id=p.order_id AND p.state IN ('QUEUED','ISSUED','ACTIVE')
+              WHERE o.id=p.order_id AND (?::bigint IS NULL OR o.id=?) AND p.state IN ('QUEUED','ISSUED','ACTIVE')
                 AND (p.used_at IS NOT NULL OR o.status<>'RESERVED' OR o.end_at<=LOCALTIMESTAMP(3))
               RETURNING p.id,p.device_id)
             INSERT INTO simulator_delivery(device_id,kind,reference_id,dedup_key)
             SELECT device_id,'REVOKE',id,'REVOKE:'||id FROM expired ON CONFLICT DO NOTHING
-            """);
+            """, order, order);
+    }
+
+    private void reconcile() {
+        revokeOrder(null);
         db.update("""
             INSERT INTO simulator_delivery(device_id,kind,reference_id,dedup_key)
             SELECT p.device_id,'GRANT',p.id,'GRANT:'||p.id FROM simulator_pass p
@@ -116,25 +118,31 @@ public class StudioGateway implements DeviceGateway {
     // A lease is acquired in a short, committed statement. Never hold a row lock over HTTP.
     @Scheduled(fixedDelayString="${app.studio.dispatch-ms:400}",initialDelayString="${app.studio.initial-ms:1200}")
     public void dispatch() {
-        if (!protocol.ready()) return;
+        if (!schema.isReady() || !protocol.ready()) return;
         reconcile();
+        autoRecover();
         for (int i=0;i<24;i++) {
             var jobs=db.query("""
                 WITH next AS (SELECT id FROM simulator_delivery WHERE state IN ('WAITING','RUNNING')
                   AND due_at<=clock_timestamp() ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-                UPDATE simulator_delivery j SET state='RUNNING',due_at=clock_timestamp()+INTERVAL '30 seconds',
+                UPDATE simulator_delivery j SET state='RUNNING',due_at=clock_timestamp()+INTERVAL '120 seconds',
                   attempts=attempts+1 FROM next WHERE j.id=next.id
                 RETURNING j.id,j.device_id,j.kind,j.reference_id,j.msg_type,j.body,j.attempts
                 """,(r,n)->new Delivery(r.getLong(1),r.getLong(2),r.getString(3),r.getLong(4),r.getInt(5),r.getString(6),r.getInt(7)));
             if (jobs.isEmpty()) break;
             var job=jobs.getFirst();
+            var log=org.slf4j.LoggerFactory.getLogger(getClass());
+            String phase="connect";
+            long start=System.currentTimeMillis();
             try {
                 protocol.connect();
+                phase="deliver";
                 deliver(job);
                 finish(job,"SENT");
             } catch (Exception ex) {
-                org.slf4j.LoggerFactory.getLogger(getClass()).warn("模拟设备任务 {} 第 {} 次未送达，原因 {}",
-                        job.id,job.attempt,ex.getClass().getSimpleName());
+                long elapsed=System.currentTimeMillis()-start;
+                log.warn("模拟设备任务 {} 第 {} 次未送达 [{}] 耗时 {}ms 关联 {}:{} 原因 {}",
+                        job.id,job.attempt,phase,elapsed,job.kind,job.ref,ex.getClass().getSimpleName());
                 tx.executeWithoutResult(t->finish(job,job.attempt>=3?"FAILED":"WAITING"));
                 if (ex instanceof InterruptedException) { Thread.currentThread().interrupt(); return; }
                 break;
@@ -142,7 +150,46 @@ public class StudioGateway implements DeviceGateway {
         }
     }
 
+    // Filter before limiting so revoked history cannot starve current passes.
+    // Claim and reset in one statement. A GRANT or receipt can only advance its own generation.
+    private void autoRecover() {
+        db.update("""
+            WITH retry AS (
+              SELECT j.id
+            """ + PASS_CONTEXT + """
+              JOIN simulator_delivery j ON j.device_id=p.device_id AND (
+                (j.kind='GRANT' AND j.reference_id=p.id AND p.state='QUEUED'
+                  AND j.dedup_key='GRANT:'||p.id)
+                OR (j.kind='PUSH' AND p.state='ISSUED' AND j.msg_type=10007
+                  AND j.dedup_key='SYNC:'||p.id AND j.body->>'monoEvent'='PASS_ISSUED'
+                  AND j.body->>'monoPass'=p.id::text AND j.body->>'monoDevice'=p.device_id::text
+                  AND j.body->>'result'='SUCCEEDED'))
+              WHERE j.state='FAILED' AND j.due_at<=clock_timestamp()-INTERVAL '60 seconds'
+                AND NOT EXISTS(SELECT 1 FROM simulator_pass child WHERE child.replaces_id=p.id)
+                AND NOT EXISTS(SELECT 1 FROM simulator_delivery r WHERE r.kind='REVOKE'
+                         AND r.device_id=p.device_id AND r.reference_id=p.id)
+                AND
+            """ + ELIGIBLE + """
+              ORDER BY j.due_at,j.id LIMIT 8 FOR UPDATE OF j SKIP LOCKED
+            )
+            UPDATE simulator_delivery x SET state='WAITING',attempts=0,due_at=clock_timestamp()
+            FROM retry WHERE x.id=retry.id AND x.state='FAILED'
+            """);
+    }
+
     private void finish(Delivery job,String state) {
+        // A lease can outlive cleanup. A transport error must not resurrect the cancelled OPEN.
+        if (!"SENT".equals(state) && ("OPEN".equals(job.kind) || "PUSH".equals(job.kind) && job.type==10004)) {
+            var ids=db.queryForList("""
+                SELECT CASE WHEN kind='OPEN' THEN reference_id ELSE (body->>'operationId')::bigint END
+                FROM simulator_delivery WHERE id=? AND (kind='OPEN' OR body->>'monoEvent'='OPEN_RESULT')
+                """,Long.class,job.id);
+            if (!ids.isEmpty()) {
+                var op=access.operation(ids.getFirst());
+                if (op!=null && op.getDeviceId()==job.device && "OPEN".equals(op.getAction())
+                        && access.clearedStudioOrder(op.getOrderId(),op.getUserId(),job.device)) state="SENT";
+            }
+        }
         int changed=db.update("""
             UPDATE simulator_delivery SET state=?,due_at=clock_timestamp()+INTERVAL '2 seconds'
             WHERE id=? AND state='RUNNING' AND attempts=?
@@ -189,14 +236,15 @@ public class StudioGateway implements DeviceGateway {
     private record Pass(long id,long order,long user,String state,LocalDateTime start,LocalDateTime end) {
         Map<String,String> form(String serial,String pwd) {
             return Map.of("deviceSerial",serial,"tmpPwdEnable","1","userName","order-"+order,
-                    "beginTime",TIME.format(start.minusMinutes(com.hiking.gymsaas.device.service.DeviceRules.EARLY_OPEN_MINUTES).plusHours(8)),"endTime",TIME.format(end.plusHours(8)),
+                    "beginTime",TIME.format(start.plusHours(8)),"endTime",TIME.format(end.plusHours(8)),
                     "tmpPwd",pwd,"tmpPwdNum","1");
         }
     }
 
     private Pass pass(long id,long device) {
         return db.queryForObject("""
-            SELECT p.id,o.id,o.user_id,p.state,o.start_at,o.end_at FROM simulator_pass p JOIN booking_order o
+            SELECT p.id,o.id,o.user_id,p.state,mono_entry_start(o.start_at,o.rule_snapshot),
+                mono_exit_deadline(o.end_at,o.rule_snapshot) FROM simulator_pass p JOIN booking_order o
             ON o.id=p.order_id WHERE p.id=? AND p.device_id=?
             """,(r,n)->new Pass(r.getLong(1),r.getLong(2),r.getLong(3),r.getString(4),
                 r.getObject(5,LocalDateTime.class),r.getObject(6,LocalDateTime.class)),id,device);
@@ -226,9 +274,11 @@ public class StudioGateway implements DeviceGateway {
             var op=access.operation(id);
             if (op==null || op.getDeviceId()!=d || !"OPEN".equals(op.getAction())) throw new IllegalArgumentException();
             var order=access.lockOrder(op.getOrderId(),op.getUserId());
+            if ("CANCELLED".equals(order.getStatus()) && access.clearedStudioOrder(order.getId(),op.getUserId(),d))
+                return Map.of();
             var now=access.lockedNow();
             boolean allowed=online && "PENDING".equals(op.getStatus()) && now.isBefore(op.getAcceptedAt().plusMinutes(2))
-                    && com.hiking.gymsaas.device.service.DeviceRules.openWindow(now,order.getStartAt(),order.getEndAt())
+                    && com.hiking.gymsaas.device.service.DeviceRules.openWindow(now, order)
                     && "RESERVED".equals(order.getStatus()) && "OPEN".equals(access.store(order.getStoreId()).getStatus())
                     && !Boolean.TRUE.equals(access.store(order.getStoreId()).getAdmissionPaused())
                     && "ACTIVE".equals(access.merchant(order.getMerchantId()).getStatus())
@@ -337,7 +387,7 @@ public class StudioGateway implements DeviceGateway {
           WHERE a.device_id=d.id AND a.user_id=u.id AND a.credential_type='QR'
             AND a.observed_status='ACTIVE' AND a.observed_generation=a.generation
             AND w.valid_to>clock_timestamp()::timestamp
-            AND w.valid_from<=GREATEST(clock_timestamp()::timestamp,o.start_at-INTERVAL '5 minutes'))
+            AND w.valid_from<=GREATEST(clock_timestamp()::timestamp,mono_entry_start(o.start_at,o.rule_snapshot)))
         """;
     private static final String REISSUABLE="""
         p.state='REVOKED' AND EXISTS (SELECT 1 FROM simulator_delivery j
@@ -392,7 +442,7 @@ public class StudioGateway implements DeviceGateway {
         data.put("battery", d.getBatteryPercent());
         data.put("lock", "LOCK".equals(d.getDeviceType()));
         data.put("passes",db.queryForList("""
-            SELECT p.id::text AS id,p.state,o.order_no "orderNo",to_char(o.start_at-INTERVAL '5 minutes','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validFrom",
+            SELECT p.id::text AS id,p.state,o.order_no "orderNo",to_char(mono_entry_start(o.start_at,o.rule_snapshot),'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validFrom",
                    to_char(o.end_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "validTo"
             , (""" + REISSUABLE + " AND " + ELIGIBLE + ") AS \"canReissue\" " + PASS_CONTEXT + """
             WHERE p.device_id=? AND o.store_id=? AND o.merchant_id=? AND o.status='RESERVED'
@@ -475,7 +525,7 @@ public class StudioGateway implements DeviceGateway {
 
     private List<Long> validPasses(Long device,Long order,Long user) {
         return db.queryForList("SELECT p.id "+PASS_CONTEXT+" WHERE "+ELIGIBLE+"""
-              AND p.state='ACTIVE' AND o.start_at-INTERVAL '5 minutes'<=clock_timestamp()::timestamp
+              AND p.state='ACTIVE' AND mono_entry_start(o.start_at,o.rule_snapshot)<=clock_timestamp()::timestamp
               AND p.device_id=COALESCE(?::bigint,p.device_id) AND o.id=COALESCE(?::bigint,o.id)
               AND o.user_id=COALESCE(?::bigint,o.user_id) ORDER BY p.id
             """,Long.class,device,order,user);

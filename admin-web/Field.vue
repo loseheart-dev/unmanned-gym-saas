@@ -46,6 +46,14 @@ function updatePart(index,text){
  value.value=parts.map((v,i)=>v&&i?sections[i]+'：'+v:v).filter(Boolean).join('\n')
 }
 const type=computed(()=>Array.isArray(props.f.type)?props.f.type[0]:props.f.type)
+const unit=computed(()=>{
+ const name=props.f.name
+ if(name==='slotMinutes')return ''
+ if(name.endsWith('Minutes'))return '（分钟）'
+ if(name.endsWith('Seconds'))return '（秒）'
+ if(name==='noShowLimit')return '（次）'
+ return name==='overtimePriceCent'?'（分/分钟）':name.endsWith('Cent')?'（分）':''
+})
 const id=computed(()=>/Id$/.test(props.f.name))
 </script>
 <template>
@@ -73,15 +81,15 @@ const id=computed(()=>/Id$/.test(props.f.name))
  <span v-else>已满 20 张，请先移除照片</span>
  <span v-if="photoError" role="alert">{{photoError}}</span>
 </div>
-<label v-else class="field" :class="{full:f.name==='hours'||!!f.options}"><span>{{ label(f.name) }}{{ /Cent$/.test(f.name)?'（分）':'' }}<b v-if="f.r"> *</b></span>
+<label v-else class="field" :class="{full:f.name==='hours'||!!f.options||(resource.startsWith('stores')&&['slotPriceCent','inactivityMinutes'].includes(f.name))}"><span>{{ label(f.name) }}{{unit}}<b v-if="f.r"> *</b></span>
 <el-select v-if="f.name==='storeId'&&stores?.length" v-model="value" clearable filterable allow-create placeholder="选择门店"><el-option v-for="s in stores" :key="s.id" :label="s.name" :value="String(s.id)"/></el-select>
-<el-select v-else-if="f.e||f.options" v-model="value" clearable :multiple="!!f.options"><el-option v-for="x in f.e||f.options" :key="x" :label="optionLabel(x)" :value="x"/></el-select>
+<el-select v-else-if="f.e||f.options" v-model="value" :clearable="!f.r" :multiple="!!f.options" :aria-label="label(f.name)"><el-option v-for="x in f.e||f.options" :key="x" :label="optionLabel(x)" :value="x"/></el-select>
 <el-select v-else-if="type==='boolean'" v-model="value" clearable><el-option label="是" :value="true"/><el-option label="否" :value="false"/></el-select>
 <input v-else-if="f.name==='file'" type="file" accept="image/jpeg,image/png,image/webp" @change="value=$event.target.files[0]">
 <el-date-picker v-else-if="f.format==='date'||/^(date|startDate|endDate)$/.test(f.name)" v-model="value" value-format="YYYY-MM-DD"/>
-<el-date-picker v-else-if="f.format==='date-time'&&f.name!=='expectedUpdatedAt'" v-model="value" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss[+08:00]" placeholder="北京时间"/>
+<el-date-picker v-else-if="f.format==='date-time'&&f.name!=='expectedUpdatedAt'" v-model="value" type="datetime" :value-format="f.name==='confirmedExitAt'?'YYYY-MM-DDTHH:mm:ss.SSS[+08:00]':'YYYY-MM-DDTHH:mm:ss[+08:00]'" placeholder="北京时间"/>
 <el-time-picker v-else-if="/Time$/.test(f.name)" v-model="value" value-format="HH:mm:ss"/>
-<el-input-number v-else-if="type==='integer'&&!id" v-model="value" :precision="0" :min="f.min" :max="f.max" controls-position="right"/>
+<el-input-number v-else-if="type==='integer'&&!id" v-model="value" :aria-label="label(f.name)" :precision="0" :min="f.min" :max="f.max" controls-position="right"/>
 <div v-else-if="f.name==='hours'"><div class="bar" v-for="(h,i) in value" :key="i"><el-input-number v-model="h.hour" :min="0" :max="23"/>时<el-input-number v-model="h.capacity" :min="0"/>人<button type="button" @click="value.splice(i,1)">移除</button></div><el-button @click="value.push({hour:value.length,capacity:0})">添加时段</el-button></div>
 <el-input v-else v-model="value" :type="/password/i.test(f.name)?'password':['reason','description','resolution'].includes(f.name)?'textarea':'text'" :maxlength="f.maxLength" :placeholder="id?'输入编号':''" clearable/>
 <small v-if="f.d&&f.in!=='query'&&/不可撤销|不可恢复|永久|二次确认/.test(f.d)">{{f.d}}</small>

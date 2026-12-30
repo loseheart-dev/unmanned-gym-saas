@@ -65,6 +65,7 @@ public class TeamService {
         return requests.execute("assignRole","PUT","/api/v1/admin/team/staff/"+id,key,input,Result.class,()->{
             var person=staff.lockStaff(id);
             if (person==null) throw new BusinessException(ErrorCode.NOT_FOUND);
+            if ("mono_demo".equals(person.getUsername())) throw new BusinessException(ErrorCode.FORBIDDEN);
             if (!"OPERATOR".equals(person.getRole()) || !input.version().equals(person.getTokenVersion()))
                 throw new BusinessException(ErrorCode.STATE_CONFLICT);
             if (input.storeIds()!=null) for (long store:input.storeIds()) {
@@ -93,6 +94,7 @@ public class TeamService {
             var admins=staff.lockActiveAdmins();
             var person=staff.lockStaff(id);
             if (person==null) throw new BusinessException(ErrorCode.NOT_FOUND);
+            if ("mono_demo".equals(person.getUsername())) throw new BusinessException(ErrorCode.FORBIDDEN);
             ConfigurationEtags.requireMatch(etag,StaffRules.etag(person.getRole(),person.getPermissions(),person.getStatus()));
             if (id==CurrentIdentity.admin().id() || (StaffRules.isActiveAdmin(person.getRole(),person.getStatus()) && admins.size()<=1))
                 throw new BusinessException(ErrorCode.STATE_CONFLICT);

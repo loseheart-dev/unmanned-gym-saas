@@ -176,11 +176,14 @@ function updateName(e) { name.value = e.detail.value }
           <button class="avatar-button" aria-label="更换头像" :disabled="busy" @tap="pick"/>
           <!-- #endif -->
         </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <view v-if="onboarding && !avatar" class="wechat-tip">点上方头像，选择微信头像</view>
+        <!-- #endif -->
         <label class="field">
           <text>昵称</text>
           <!-- #ifdef MP-WEIXIN -->
           <input class="nickname" name="nickname" aria-label="昵称" type="nickname" :value="name" @input="updateName" @blur="updateName"
-            maxlength="64" placeholder="输入昵称" :cursor-spacing="96"/>
+            maxlength="64" placeholder="选择微信昵称或自己输入" :cursor-spacing="96"/>
           <!-- #endif -->
           <!-- #ifdef H5 -->
           <input class="nickname" name="nickname" aria-label="昵称" v-model="name" maxlength="64" placeholder="输入昵称"/>
@@ -197,26 +200,17 @@ function updateName(e) { name.value = e.detail.value }
 </template>
 
 <style scoped>
-.shade,.scrim{position:fixed;inset:0;z-index:100}
-.scrim{background:rgba(0,0,0,.68)}
-.editor{position:absolute;bottom:0;left:0;right:0;z-index:101;box-sizing:border-box;max-height:94vh;overflow:auto;margin:auto;max-width:560px;padding:21px 18px calc(19px + env(safe-area-inset-bottom));background:#202024;color:#fafafa;border-radius:18px 18px 0 0;border-top:1px solid #36363a}
-.heading{font-size:19px;font-weight:600}
+@import './editor.css';
+.avatar-button::after{border:none}
+.wechat-tip{text-align:center;font-size:14px;color:#c8c8cb}
 .portrait,.frame{margin:15px auto;position:relative}
 .portrait{width:78px;height:78px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#31221c;font-size:30px;color:#ff865a}
 .avatar,.mask{width:100%;height:100%}
 .avatar{border-radius:50%}
 .camera{position:absolute;right:0;bottom:0;display:flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;background:#ff865a;border:2px solid #202024;line-height:1}
 .avatar-button{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;background:transparent;border-radius:0}
-.avatar-button::after,.action::after{border:none}
 .frame{overflow:hidden;touch-action:none;cursor:move;user-select:none;background:#fff}
 .crop-image,.mask{position:absolute;pointer-events:none}
 .mask{inset:0;border-radius:50%;box-shadow:0 0 0 500px rgba(0,0,0,.54)}
 .export{position:fixed;left:-500px;top:0;width:320px;height:320px;pointer-events:none}
-.actions,.field{display:flex;align-items:center;gap:9px}
-.actions{margin-top:19px}
-.action{flex:1;padding:0;margin:0;background:#2c2c31;color:#fafafa;border:0;border-radius:10px;font-size:15px;font-weight:550;line-height:46px;min-height:46px}
-.editor .primary{background:#ff865a;color:#20130d}
-.field{margin-top:16px;padding:9px 0;border-bottom:1px solid #38383b;font-size:14px}
-.nickname{border:0;flex:1;min-width:0;text-align:right;background:transparent;color:#fafafa;font-size:14px;min-height:33px;line-height:normal;margin:0;padding:0;font-weight:400}
-.problem{margin-top:11px;font-size:13px;color:#ff906f}
 </style>

@@ -25,8 +25,8 @@ public interface FacilityMapper {
     @Select("SELECT COUNT(*) FROM visit_session WHERE store_id = #{storeId} AND status = 'IN_STORE'")
     long inStoreCount(long storeId);
 
-    @Select("SELECT COUNT(*) FROM visit_session WHERE store_id = #{storeId} AND status = 'IN_STORE' "
-            + "AND authorized_end_at < LOCALTIMESTAMP(3)")
+    @Select("SELECT COUNT(*) FROM visit_session v LEFT JOIN booking_order o ON o.id=v.last_order_id "
+            + "WHERE v.store_id = #{storeId} AND v.status = 'IN_STORE' AND mono_exit_deadline(v.authorized_end_at,o.rule_snapshot) < LOCALTIMESTAMP(3)")
     long overdueInStoreCount(long storeId);
 
     @Select("SELECT COUNT(*) FROM device WHERE store_id = #{storeId} AND device_type = 'ACCESS' "

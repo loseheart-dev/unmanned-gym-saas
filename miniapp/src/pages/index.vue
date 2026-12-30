@@ -8,30 +8,32 @@ import {photoLibrary} from '../photos.mjs'
 import {nextOrder,usualStore,outstanding,nearestSchedule,firstSlot,opening,dayLabel,rate,distance,presentation,ledgerLabel} from '../dashboard.mjs'
 import {sharedReads} from '../reads.mjs'
 import {resolveGate,confirmedOpen,gateState,needsAccessRefresh,scanFailure,openRejected,openJournal,receiptMatches,mayRescan} from '../gate.mjs'
-import {dayText,relativeTime,duration,usedIds,linkedVisit,matchesCurrentVisit,validVisit,validSettlement,canPaySettlement,settlementSummary} from '../visitSummary.mjs'
+import {dayText,relativeTime,duration,usedIds,linkedVisit,matchesCurrentVisit,validVisit,visitChange,validSettlement,canPaySettlement,settlementSummary} from '../visitSummary.mjs'
 import {support} from '../support.mjs'
 import {selectRange,bundle} from '../experience.mjs'
 const unread=ref(false),batchSize=ref(1)
+import PhoneBinding from '../components/PhoneBinding.vue'
 import ProfileEditor from '../components/ProfileEditor.vue'
 import MemberPass from '../components/MemberPass.vue'
 import MemberLink from '../components/MemberLink.vue'
+// #ifdef MP-WEIXIN
+import BookingReminders from '../components/BookingReminders.vue'
+import {reminderTarget} from '../reminders.mjs'
+// #endif
 import {cardState} from '../member.mjs'
 import BookingConfirm from '../components/BookingConfirm.vue'
-import {paymentOptions,canPay,refreshSelection} from '../bookingConfirm.mjs'
+import {paymentOptions,canPay,bookingDates,switchSchedule,refreshSelection,privateRenewal} from '../bookingConfirm.mjs'
 import TrainingRecords from '../components/TrainingRecords.vue'
 import OrderRecords from '../components/OrderRecords.vue'
 import LedgerRecords from '../components/LedgerRecords.vue'
 import RecordRow from '../components/RecordRow.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
-import { venueInfo,extensionSlot,available,range,timerState,cancellation,benefit,chargeLabel,prepayment } from '../experience.mjs'
+import { venueInfo,extensionSlot,available,range,timerState,occupancyText,cancellation,benefit,chargeLabel,prepayment } from '../experience.mjs'
 import { collect, paymentLabel, recordTime } from '../history.mjs'
 import { ref, computed } from 'vue'
 import { openScreen,takeScreen,back,returnTo } from '../navigation.mjs'
 import { onLoad,onShow,onHide,onUnload,onPullDownRefresh } from '@dcloudio/uni-app'
-import { base,request as api,token,save,demo,localMember } from '../api'
-// #ifdef H5
-import {localLogin} from '../api'
-// #endif
+import { base,request as api,token,save,demo,localMember,localLogin } from '../api'
 import { dateKey,stamp,hm,money,clock } from '../time.mjs'
 
 const tabIcons={today:'CalendarCheck',venues:'MapPin',cards:'Wallet',me:'UserRound'}
@@ -154,7 +156,7 @@ const interval=computed(()=>today.value.time.split(' – '))
 const venueRows=computed(()=>venues.value.map(s=>{
   const {detail,schedule,failed}=summaries.value[s.id]||{}
   const slot=firstSlot(schedule?.items,now.value)
-  return {store:s,detail,album:albums.value[s.id],status:opening(detail,now.value),
+  return {store:s,detail,occupancy:occupancyText(s),album:albums.value[s.id],status:opening(detail,now.value),
     distance:distance(position.value,detail),price:rate(s,detail,slot),slot,
     when:slot?'最近可约 · '+dayLabel(slot.startAt,now.value)+' '+hm(slot.startAt):
       failed?'排期加载失败':schedule?'暂无可约时段':'查询排期中'}
@@ -183,6 +185,11 @@ async function loadVenues(list,version){
   }
   await Promise.all([worker(),worker(),worker()])
 }
+// 私有续时只在对应训练中展示，不参与场馆最近可约时段和普通连选。
+async function bookingSchedule(path){
+  const schedule=await reads.get(path)
+  return {...schedule,items:schedule.items.filter(s=>s.studioQuickParent==null)}
+}
 function readVenue(s,valid,cover,version,needsSlots=true){
   let stopped=false
   const detail=reads.get('/stores/'+s.id).then(data=>{
@@ -194,7 +201,7 @@ function readVenue(s,valid,cover,version,needsSlots=true){
     }
     return data
   })
-  const schedule=needsSlots?nearestSchedule(s.id,reads.get,()=>valid()&&!stopped):null
+  const schedule=needsSlots?nearestSchedule(s.id,bookingSchedule,()=>valid()&&!stopped):null
   return Promise.all([detail,schedule]).then(([data,result])=>[data,stopped?{items:[]}:result])
 }
 async function loadToday(version){
@@ -230,6 +237,7 @@ async function loadToday(version){
 function primaryAction(){
   if(busy.value||error.value||!home.value)return
   const {visit,due,booking,store:s}=home.value
+  if(home.value.recentExit)return go('bill',home.value.recentExit)
   if(visit)return go('session',visit)
   if(due)return go('bill',due.visit)
   if(booking){
@@ -301,17 +309,75 @@ async function refreshAccess(booking){
     else if(version===screen&&page.value==='door'){access.value={failed:true};conceal()}
   }finally{if(sequence===accessSequence)checking=false}
 }
+// Only refresh attendance while the relevant page is visible. Keep selected slots and photos intact.
+let refreshAt=0, refreshingOccupancy=false
+async function refreshOccupancy(){
+  if(refreshingOccupancy||!token())return
+  const version=screen, p=page.value
+  if(!['today','venues','venue','eligible'].includes(p))return
+  refreshingOccupancy=true
+  refreshAt=Date.now()+15000
+  try{
+    if(p==='venues'||p==='eligible'){
+      const list=await all('/stores')
+      if(visible&&version===screen)stores.value=list
+    }else{
+      const current=p==='today'?home.value?.store:store.value
+      if(!current?.id)return
+      const fresh=await reads.get('/stores/'+current.id)
+      if(!visible||version!==screen||fresh.store?.id!==current.id)return
+      if(p==='today')home.value={...home.value,store:fresh.store,detail:fresh}
+      else{store.value=fresh.store;details.value=fresh}
+    }
+  }catch{
+    if(!token()&&visible&&version===screen)expired()
+    else if(visible&&version===screen){
+      if(p==='venue')details.value={...details.value,store:{...details.value.store,estimatedOccupancy:null}}
+      else if(p==='today'&&home.value)home.value={...home.value,store:{...home.value.store,estimatedOccupancy:null}}
+      else stores.value=stores.value.map(s=>({...s,estimatedOccupancy:null}))
+    }
+  }finally{refreshingOccupancy=false}
+}
+let nextVisitCheck=0,checkingVisit=false
+async function refreshVisit(){
+  if(checkingVisit||now.value<nextVisitCheck)return
+  const p=page.value,version=screen,opId=operation
+  const prior=p==='today'?home.value?.visit||home.value?.recentExit:
+    (p==='session'||p==='bill')&&visitReady.value?visit.value:null
+  if(!prior?.id||!(prior.status==='IN_STORE'||prior.reviewRequired))return
+  checkingVisit=true
+  nextVisitCheck=now.value+10000
+  try{
+    const fresh=await reads.get('/visits/'+prior.id)
+    if(!visible||disposed||version!==screen||opId!==operation||busy.value||checking||editor.value)return
+    const change=visitChange(prior,fresh)
+    if(!change)return
+    if(p==='today'){
+      home.value={...home.value,visit:fresh.status==='IN_STORE'?fresh:null,
+        recentExit:fresh.status==='LEFT'?fresh:null,booking:null,access:null}
+      visits.value=visits.value.map(v=>v.id===fresh.id?fresh:v)
+    }else if(change==='ended'&&p==='session'){
+      route('bill',{visit:fresh},true)
+    }else{
+      await run(()=>show(p))
+    }
+  }catch{
+    if(visible&&version===screen&&!token())expired()
+  }finally{checkingVisit=false}
+}
 async function tick(){
   const previous=now.value
   now.value=Date.now()
   if(!visible||busy.value||checking||editor.value||error.value)return
+  refreshVisit()
+  if(now.value>=refreshAt)refreshOccupancy()
   if(gatePages.includes(page.value)){
     if(needsAccessRefresh(order.value,access.value,checkedAt,now.value))await refreshAccess(order.value)
     return
   }
   if(page.value!=='today'||!home.value)return
-  const {booking,visit,due,schedule,access:permission}=home.value
-  if(visit||due)return
+  const {booking,visit,due,recentExit,schedule,access:permission}=home.value
+  if(visit||due||recentExit)return
   if((booking&&nextOrder([booking],now.value)==null)||
      (!booking&&(dateKey(previous)!==dateKey(now.value)||firstSlot(schedule?.items,previous)&&!today.value.slot))){
     return run(()=>show('today'),true)
@@ -343,8 +409,8 @@ function refreshBooking(){
   })
 }
 const chosen=computed(()=>bundle(slots.value,selected.value))
-const upcoming=computed(()=>slots.value.filter(s=>Date.parse(s.startAt)>now.value))
-const training=computed(()=>timerState(visit.value.authorizedEndAt,now.value))
+const upcoming=computed(()=>slots.value.filter(s=>dateKey(s.startAt)===day.value&&Date.parse(s.startAt)>now.value))
+const training=computed(()=>timerState(visit.value.authorizedEndAt,now.value,visit.value.exitGraceMinutes))
 const timeline=computed(()=>{
   const start=Date.parse(visit.value.entryAt), end=Date.parse(visit.value.authorizedEndAt)
   return end>start?Math.min(100,Math.max(0,(now.value-start)*100/(end-start))):0
@@ -439,11 +505,16 @@ function changeDate(d){
   if(d!==day.value)run(()=>loadSlots(d))
 }
 async function loadSlots(d){
-  slots.value=[]
-  selected.value=[]
-  day.value=d
-  const r=await reads.get('/stores/'+store.value.id+'/slots?date='+d)
-  applySlots(r,d)
+  const version=screen
+  const r=await bookingSchedule('/stores/'+store.value.id+'/slots?date='+d)
+  if(version!==screen)return
+  const next=switchSchedule(slots.value,selected.value,d,r.items,Date.now())
+  applySlots({...r,items:next.items},d)
+  selected.value=next.ids
+}
+async function selectionItems(venue,dates){
+  const schedules=await Promise.all(dates.map(d=>reads.get(venue+'/slots?date='+d)))
+  return schedules.flatMap(r=>r.items)
 }
 function applySlots(r,d){
   day.value=d
@@ -466,25 +537,30 @@ async function loadConfirmation(version){
   }).catch(()=>{if(version===screen&&!token())expired()})
 
   // 失败后已创建的单只查原订单；未创建的单按原选择刷新，避免沿用过期的批量报价。
-  const retry=confirmLoaded&&(pending?api('/orders/'+pending):
-    reads.get(venue+'/slots?date='+dateKey(slot.value.startAt)))
-  const [passes,balance,latest]=await Promise.all([all('/member-cards'),reads.get('/wallet'),retry])
+  const dates=pending?[]:bookingDates(slot.value)
+  const recheck=confirmLoaded||dates.length>1
+  const retry=recheck&&(pending?api('/orders/'+pending):selectionItems(venue,dates))
+  const mockOnly=privateRenewal(slot.value,order.value)
+  const [passes,balance,latest]=await Promise.all([
+    mockOnly?[]:all('/member-cards'),mockOnly?{}:reads.get('/wallet'),retry])
   if(version!==screen)return
   cards.value=passes
   wallet.value=balance
-  if(confirmLoaded){
+  if(recheck){
     if(pending){
+      if(latest.ruleSnapshot?.studioQuickParent!==order.value.ruleSnapshot?.studioQuickParent)
+        throw Error('订单已变更，请核对预约详情')
       order.value=latest
       if(latest.status!=='PENDING_PAYMENT')return goToReservation()
     }else{
-      const fresh=refreshSelection(latest.items,slot.value,Date.now())
+      const fresh=refreshSelection(latest,slot.value,Date.now())
       if(!fresh)throw Error('时段已不可约，请重新选择')
       if(slot.value.priceCent!==fresh.priceCent)notice('预约金额已更新，请重新确认')
       slot.value=fresh
     }
   }
   const choices=paymentChoices.value
-  if(!pending&&preferred.value&&!choices.some(c=>c.id===preferred.value.id)){
+  if(!mockOnly&&!pending&&preferred.value&&!choices.some(c=>c.id===preferred.value.id)){
     whenVisible(()=>{back();notice('该卡无法覆盖此时段，请重新选择')})
     return
   }
@@ -519,7 +595,7 @@ async function show(p){
     slots.value=[]
     selected.value=[]
     const s=store.value,d=day.value<dateKey()?dateKey():day.value
-    const [data,schedule]=await Promise.all([reads.get('/stores/'+s.id),reads.get('/stores/'+s.id+'/slots?date='+d)])
+    const [data,schedule]=await Promise.all([reads.get('/stores/'+s.id),bookingSchedule('/stores/'+s.id+'/slots?date='+d)])
     if(version!==screen)return
     details.value=data
     applySlots(schedule,d)
@@ -732,7 +808,19 @@ function go(p,item,suggested){
 }
 
 let entryData,onBooked,rememberChannel,disposed=false
+let reminder
+function openReminder(){
+  const target=reminder
+  reminder=null
+  order.value=target.order||{}
+  visit.value=target.visit||{}
+  return show(target.view)
+}
 onLoad(query=>{
+  // #ifdef MP-WEIXIN
+  reminder=reminderTarget(query)
+  if(reminder)return
+  // #endif
   const data=takeScreen(query)
   if(!data&&query.tab==='venues'&&token())page.value='venues'
   if(!data||!token())return
@@ -761,6 +849,12 @@ async function loadScreen(data){
   await show(page.value)
   if(!visible)return
   if(data.preselect&&data.suggested){
+    const extra=bookingDates(data.suggested).filter(d=>d!==day.value)
+    if(extra.length){
+      const more=await selectionItems('/stores/'+store.value.id,extra)
+      if(!visible)return
+      slots.value=[...slots.value,...more.filter(s=>s.studioQuickParent==null)]
+    }
     const fresh=refreshSelection(slots.value,data.suggested,Date.now())
     if(fresh&&!details.value.admissionPaused)selected.value=fresh.slotIds
     else notice('该时段已不可约，请重新选择')
@@ -809,7 +903,10 @@ onShow(()=>{
   stop()
   visible=true
   now.value=Date.now()
+  refreshAt=now.value+15000
+  nextVisitCheck=now.value+10000
   timer=setInterval(tick,1000)
+  if(reminder&&token())return run(openReminder)
   if(entryData){
     const data=entryData
     entryData=null
@@ -829,6 +926,7 @@ onShow(()=>{
   if(chosenProduct){const product=chosenProduct;chosenProduct=null;purchase(product);return}
   if(busy.value)return
   if(bookingChanged)return refreshBooking()
+  if(page.value==='venue'||page.value==='eligible')refreshOccupancy()
   if(gatePages.includes(page.value)||tabs[page.value]||['session','orders','bills','bill','archive','card','profile'].includes(page.value)){
     run(()=>show(page.value),!!tabs[page.value])
   }
@@ -851,13 +949,12 @@ function login(){
     // #ifdef H5
     if(demo){
       result=await api('/auth/wechat-login',{code:'demo'})
-    }else if(localMember){
-      result=await localLogin()
-    }else if(phoneMode.value){
+    }else if(!localMember&&phoneMode.value){
       if(!challenge.value||!/^\d{6}$/.test(sms.value)) throw Error('请获取并输入六位验证码')
       result=await api('/auth/phone-login',{challengeId:challenge.value,smsCode:sms.value})
     }
     // #endif
+    if(localMember)result=await localLogin()
     if(!result){
       const code=(await uni.login({provider:'weixin'}).catch(()=>({}))).code
       if(!code) throw Error('微信授权未完成')
@@ -870,6 +967,7 @@ function login(){
     // #ifdef H5
     sms.value=phone.value=challenge.value=''
     // #endif
+    if(reminder)return openReminder()
     await show('today')
   })
 }
@@ -882,11 +980,20 @@ function logout(){
     uni.reLaunch({url:'/pages/index'})
   })
 }
+function phoneSaved(value){
+  Object.assign(profile.value,value)
+  editor.value=''
+  notice('手机号已绑定')
+}
 function bind(){
+  if(!profile.value.phoneVerified){
+    if(!busy.value)editor.value='phone'
+    return
+  }
   run(async()=>{
-    if(!profile.value.phoneVerified) return
-    if(profile.value.phoneVerified && !await ask('解绑手机号','确认解除当前绑定？','确认解绑')) return
+    if(!await ask('解绑手机号','确认解除当前绑定？','确认解绑')) return
     Object.assign(profile.value,await api('/me/phone-binding',{},'DELETE'))
+    notice('已解绑手机号')
   })
 }
 
@@ -936,6 +1043,7 @@ function pay(){
       if(disposed||!visible)return
     }
     const o=order.value
+    if(privateRenewal(slot.value,o)&&method!=='MOCK')throw Error('请重新选择支付方式')
     if(o.benefitType!==(selected.cardType||'TIME_FEE')||(selected.cardType&&o.memberCardId!==method))
       throw Error('订单权益已变更，请核对预约详情')
     if(!selected.cardType&&o.baseAmountCent!==expected){
@@ -1156,11 +1264,38 @@ function enter(){
     route('session',{visit:visit.value},true)
   })
 }
+// 确认期间只防止重复点击，不占用网络加载状态。微信端不依赖嵌套弹层的挂载时机。
+let confirmingVisit=false
+async function confirmVisit(title,content,confirmText,submit){
+  if(confirmingVisit||busy.value||!visible||disposed)return
+  confirmingVisit=true
+  const current=visit.value
+  const version=screen
+  try{
+    let accepted
+    // #ifdef MP-WEIXIN
+    accepted=await new Promise((resolve,reject)=>uni.showModal({
+      title,content,confirmText,cancelText:'取消',confirmColor:'#D65320',
+      success:result=>resolve(result.confirm),fail:reject
+    }))
+    // #endif
+    // #ifndef MP-WEIXIN
+    accepted=await ask(title,content,confirmText)
+    // #endif
+    if(!accepted||disposed||!visible||version!==screen)return
+    if(!token())return expired()
+    if(current!==visit.value||busy.value)return notice('训练状态已更新，请重新确认')
+    await run(()=>submit(current))
+  }catch{
+    if(visible&&!disposed)notice('确认框打开失败，请重试')
+  }finally{
+    confirmingVisit=false
+  }
+}
 function finish(){
-  run(async()=>{
-    const current=visit.value
-    if(!finishable.value||!await ask('确认结束训练？','请确认已经离场。结束后不能凭当前时段再次进入，其他未开始的预约仍然有效。','确认结束'))return
-    if(!visible||!token()||!finishable.value||current!==visit.value)return
+  if(!finishable.value)return
+  return confirmVisit('确认结束训练？','请确认已经离场。结束后不能凭当前时段再次进入，其他未开始的预约仍然有效。','确认结束',async current=>{
+    if(!finishable.value)return
     // 从确认起锁定本次离场。响应丢失或异常时，须先重新读取本人训练状态。
     visitReady.value=false
     bill.value={}
@@ -1172,10 +1307,11 @@ function finish(){
   })
 }
 function settle(){
-  run(async()=>{
-    if(!payable.value)return
-    if(!await ask('模拟补缴',money(bill.value.remainingCent)+'，仅更新账单，不会实际扣款。')) return
-    await api('/visits/'+visit.value.id+'/mock-overtime-payment',{})
+  if(!payable.value)return
+  const amount=bill.value.remainingCent
+  return confirmVisit('模拟补缴',money(amount)+'，仅更新账单，不会实际扣款。','确认',async current=>{
+    if(!payable.value||amount!==bill.value.remainingCent)return notice('账单已更新，请重新确认')
+    await api('/visits/'+current.id+'/mock-overtime-payment',{})
     await show('bill')
   })
 }
@@ -1229,7 +1365,7 @@ function cardAction(action){
     <view class="login-brand"><view class="mark large"/><view class="logo">MONO</view></view>
     <view class="login-actions">
       <!-- #ifdef MP-WEIXIN -->
-      <button :loading="busy" :disabled="busy" @tap="login()">微信一键登录</button>
+      <button :loading="busy" :disabled="busy" @tap="login()">{{localMember?'进入场馆':'微信一键登录'}}</button>
       <!-- #endif -->
       <!-- #ifdef H5 -->
       <template v-if="phoneMode">
@@ -1250,7 +1386,7 @@ function cardAction(action){
     <view v-else class="place-name">{{homeName}}</view>
     <view class="agenda">
       <view class="flex">
-        <text class="agenda-label">{{today.title}}</text>
+        <text class="agenda-label">{{today.title}}<text v-if="!home.visit&&!home.recentExit&&!home.booking&&!home.due&&occupancyText(home.store)"> · {{occupancyText(home.store)}}</text></text>
         <view v-if="home.store.address||home.detail?.latitude!=null" class="navigate" role="button" @tap="navigate(home.store,home.detail)">
           {{home.detail?.latitude!=null&&home.detail?.longitude!=null?'导航':'复制地址'}} <MonoIcon name="ArrowUpRight" tone="accent"/>
         </view>
@@ -1278,7 +1414,7 @@ function cardAction(action){
       <view class="flex venue-name"><view class="grow place-name">{{row.store.name}}</view><text class="rate">{{row.price}}</text></view>
       <view class="flex venue-line">
         <view class="grow">
-          <view class="availability"><text v-if="row.status">{{row.status}}</text>{{row.when}}</view>
+          <view class="availability"><text v-if="row.status">{{row.status}}</text><text v-if="row.occupancy">{{row.occupancy}}</text><text>{{row.when}}</text></view>
           <view class="muted">{{row.distance?row.distance+' · ':''}}{{row.store.address}}</view>
         </view>
         <view v-if="row.detail&&(row.store.address||row.detail.latitude!=null)" class="navigate" role="button" @tap.stop="navigate(row.store,row.detail)">
@@ -1294,7 +1430,10 @@ function cardAction(action){
       <view class="caption"><view class="big">{{store.name}}</view>{{details.is24h?'全天营业':details.openTime?details.openTime.slice(0,5)+' – '+details.closeTime.slice(0,5):''}}　{{rate(store,details)}}</view>
     </view>
     <view class="flex">
-      <view class="grow sub" selectable>{{store.address}}</view>
+      <view class="grow">
+        <view v-if="occupancyText(details.store)" class="venue-live">{{occupancyText(details.store,true)}}</view>
+        <view class="sub" selectable>{{store.address}}</view>
+      </view>
       <button class="small line" v-if="store.address||canNavigate" @tap="navigate(store,details)">{{canNavigate?'导航':'复制地址'}}</button>
     </view>
     <view class="venue-info" v-if="info.intro">{{info.intro}}</view>
@@ -1319,7 +1458,7 @@ function cardAction(action){
         <view class="flex muted"><text>{{money(s.priceCent)}}</text>{{details.admissionPaused?'暂停':!available(s,now)?(s.remaining?'不可约':'已满'):s.remaining+' / '+s.capacity}}</view>
       </view>
     </view>
-    <view class="dock flex"><view class="grow">{{chosen?range(chosen.startAt,chosen.endAt):'请选择时段'}}<view class="muted">{{chosen?selected.length+' 段 · '+money(chosen.priceCent):day}}</view></view>
+    <view class="dock flex"><view class="grow">{{chosen?range(chosen.startAt,chosen.endAt):'请选择时段'}}<view class="muted"><text v-if="chosen&&dateKey(chosen.startAt)!==day">{{dateKey(chosen.startAt).slice(5)}} · </text>{{chosen?selected.length+' 段 · '+money(chosen.priceCent):day}}</view></view>
       <button class="small" :disabled="busy||!!error||!chosen||!available(chosen,now)||details.admissionPaused" @tap="confirmSlot(chosen)">确认时段</button></view>
   </template>
   <BookingConfirm v-if="page==='confirm'&&slot.startAt" :store="store" :booking-slot="slot" :order="order"
@@ -1342,13 +1481,19 @@ function cardAction(action){
       <view v-if="access.unavailableReason==='ADMISSION_PAUSED'&&access.pauseReason" class="sub">{{access.pauseReason}}</view>
     </view>
     <view class="flex reservation-address" v-if="store.address||canNavigate">
-      <view class="grow sub" selectable>{{store.address}}</view>
+      <view class="grow">
+        <view v-if="occupancyText(details.store)" class="venue-live">{{occupancyText(details.store,true)}}</view>
+        <view class="sub" selectable>{{store.address}}</view>
+      </view>
       <view class="navigate" role="button" @tap="navigate(store,details)">{{canNavigate?'导航':'复制地址'}}<MonoIcon v-if="canNavigate" name="ArrowUpRight" tone="accent" :size="16"/></view>
     </view>
     <view class="row"><MonoIcon name="CreditCard" tone="item" :size="18"/><text class="grow">{{order.benefitType==='TIME_FEE'?'预约金额':'使用权益'}}</text><text>{{benefit(order)}}</text></view>
     <view v-if="order.orderNo" class="row fold" role="button" :aria-expanded="numberOpen" @tap="numberOpen=!numberOpen">预约编号<view :class="{expanded:numberOpen}"><MonoIcon name="ChevronRight" tone="arrow" :size="17"/></view></view>
     <view v-if="numberOpen" class="row"><text selectable class="grow">{{order.orderNo}}</text><view class="navigate" role="button" @tap="copyOrder">复制</view></view>
     <view class="visit-links">
+      <!-- #ifdef MP-WEIXIN -->
+      <BookingReminders v-if="order.id&&(order.status==='RESERVED'||order.status==='IN_USE')" :order-id="order.id" @expired="expired"/>
+      <!-- #endif -->
       <MemberLink icon="MessageCircle" title="反馈问题" @select="support('FAULT',{orderId:order.id,storeId:order.storeId})"/>
       <view v-if="mayCancel(order)" role="button" class="row" @tap="go('cancel',order)">取消预约<MonoIcon name="ChevronRight" tone="arrow" :size="17"/></view>
     </view>
@@ -1382,6 +1527,9 @@ function cardAction(action){
       <view class="sub">{{entry.note}}</view>
       <button v-if="access.failed" @tap="retryAccess">重新加载</button>
       <view class="sub">通行截止 {{stamp(access.authorizedEndAt)}}</view>
+      <!-- #ifdef MP-WEIXIN -->
+      <BookingReminders v-if="order.id&&(order.status==='RESERVED'||order.status==='IN_USE')" :order-id="order.id" @expired="expired"/>
+      <!-- #endif -->
       <button v-if="entry.allowed" @tap="go('door',order)">到店入场</button>
       <button v-else @tap="go('orders')">我的预约</button>
       <button class="line" @tap="go('today')">返回今天</button>
@@ -1443,6 +1591,7 @@ function cardAction(action){
     </template>
     <template v-else>
       <view v-if="feeState==='ready'" class="visit-focus"><view class="hero">{{summary.title}}</view><view>{{summary.subtitle}}</view></view>
+      <view v-if="visit.exitSource==='CAMERA_INFERRED'&&visit.reviewRequired" class="sub">离场时间按最后活动记录推断，账单待门店复核。</view>
       <view class="visit-stats">
         <view><view class="muted">训练时长</view>{{duration(visit)}}</view>
         <view v-if="feeState==='ready'"><view class="muted">{{summary.card&&!bill.basePaidCent?'额外支付':'实付金额'}}</view>{{money(summary.paid)}}</view>
@@ -1459,7 +1608,8 @@ function cardAction(action){
     <view v-else-if="feeState==='ready'" class="row fold" role="button" :aria-expanded="feesOpen" @tap="feesOpen=!feesOpen">{{page==='session'?'费用明细':'结算明细'}}<view :class="{expanded:feesOpen}"><MonoIcon name="ChevronRight" tone="arrow" :size="17"/></view></view>
     <view v-if="feeState==='ready'&&feesOpen" class="fee-breakdown">
       <view class="row">计费方式 <text>{{chargeLabel(bill)}}</text></view>
-      <view class="row">授权截止 <text>{{stamp(visit.authorizedEndAt)}}</text></view>
+      <view class="row">预约结束 <text>{{stamp(visit.authorizedEndAt)}}</text></view>
+      <view v-if="bill.exitGraceMinutes" class="row">离场宽限 <text>{{bill.exitGraceMinutes}} 分钟</text></view>
       <view v-if="bill.baseUsageCent!=null" class="row">{{bill.isEstimate?'预计使用费':'实际使用费'}} <text>{{money(bill.baseUsageCent)}}</text></view>
       <view class="row">预约预付 <text>{{money(prepayment(bill,order))}}</text></view>
       <view class="row">超时 {{bill.overtimeMinutes||0}} 分钟 <text>{{money(bill.overtimeAmountCent)}}</text></view>
@@ -1585,7 +1735,7 @@ function cardAction(action){
       </view>
     </template>
     <template v-else>
-      <button class="line" v-if="profile.phoneVerified" @tap="bind()">解绑手机号</button>
+      <button class="line" :disabled="busy" @tap="bind()">{{profile.phoneVerified?'解绑手机号':'绑定手机号'}}</button>
       <button class="line" v-if="hasFaces" @tap="detail('faces')">管理历史授权</button>
       <button class="line" @tap="logout">退出登录</button>
     </template>
@@ -1595,7 +1745,8 @@ function cardAction(action){
       <MonoIcon :name="tabIcons[k]" :size="22" :tone="k===page?'accent':'tab'"/><text>{{name}}</text>
     </view>
   </view>
-  <ProfileEditor v-if="editor" :profile="profile" :onboarding="editor==='welcome'"
+  <PhoneBinding v-if="editor==='phone'" @saved="phoneSaved" @close="editor=''" @expired="expired"/>
+  <ProfileEditor v-else-if="editor" :profile="profile" :onboarding="editor==='welcome'"
     @saved="profileSaved" @close="editor=''" @expired="expired"/>
   <ConfirmSheet ref="sheet"/>
 </view>

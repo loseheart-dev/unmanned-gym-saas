@@ -73,3 +73,9 @@ test('跨日营业、暂停及距离授权，月卡流水不按次数显示',()=
   assert.equal(ledgerLabel({kind:'COVER',countDelta:0}),'月卡预约')
   assert.equal(ledgerLabel({kind:'RETURN'}),'取消返次')
 })
+
+test('关闭训练计时后提供账单入口，复核前后保持上海时间',()=>{
+  const recentExit={exitAt:at(-1),reviewRequired:true}
+  assert.deepEqual(presentation({recentExit},now),{title:'离场待复核',time:'22:59',note:'今天 离场',action:'查看账单'})
+  assert.equal(presentation({recentExit:{...recentExit,reviewRequired:false}},now).title,'训练已结束')
+})
