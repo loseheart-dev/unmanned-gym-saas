@@ -11,7 +11,7 @@ public final class CustomerViews {
 
     public record Customer(String userId, String nickname, String phoneMasked, boolean blocked,
                            String blockReason, int creditScore, OffsetDateTime bookingRestrictedUntil,
-                           long outstandingCent, String inStoreVisitId) { }
+                           long outstandingCent, long totalSpendCent, String inStoreVisitId) { }
 
     public record CreditEvent(String id, String orderId, int scoreDelta, String reversalOfId, String reason,
                               OffsetDateTime occurredAt) { }

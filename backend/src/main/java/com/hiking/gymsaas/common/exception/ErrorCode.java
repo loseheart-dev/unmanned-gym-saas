@@ -16,6 +16,8 @@ public enum ErrorCode {
     ETAG_MISMATCH(HttpStatus.PRECONDITION_FAILED, "配置已变化，请刷新后重试"),
     PRECONDITION_REQUIRED(HttpStatus.PRECONDITION_REQUIRED, "缺少并发更新前置条件"),
     RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "请求过于频繁"),
+    BINDING_CODE_INVALID(HttpStatus.UNPROCESSABLE_ENTITY, "验证码错误或已失效"),
+    PHONE_ALREADY_BOUND(HttpStatus.CONFLICT, "手机号已绑定，请先解绑"),
     PHONE_BINDING_UNAVAILABLE(HttpStatus.UNPROCESSABLE_ENTITY, "手机号绑定能力未开通"),
     // 门店与规则（#9）
     INVALID_TIME_RANGE(HttpStatus.UNPROCESSABLE_ENTITY, "时间范围不合法"),

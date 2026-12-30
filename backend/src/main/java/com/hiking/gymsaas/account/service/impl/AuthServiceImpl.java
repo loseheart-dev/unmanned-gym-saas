@@ -44,13 +44,16 @@ public class AuthServiceImpl implements AuthService {
     private final PhoneCipher phones;
     private final PhoneLookupHasher phoneLookup;
     private final PhoneChallengeService challenges;
+    private final ExpiringValues bindingCodes;
+    private final java.security.SecureRandom random = new java.security.SecureRandom();
+    private static final int CODE_SECONDS = 300;
     private final TransactionTemplate transactions;
     private final String dummyHash;
 
     public AuthServiceImpl(IdentityMapper mapper, IdentityService identities, PasswordEncoder passwords,
                            JwtTokens tokens, AuthRateLimiter limiter, WechatLoginClient wechat, DevAccess dev,
                            AuditService audit, IdempotencyService idempotency, PhoneCipher phones,
-                           PhoneLookupHasher phoneLookup, PhoneChallengeService challenges,
+                           PhoneLookupHasher phoneLookup, PhoneChallengeService challenges, ExpiringValues bindingCodes,
                            PlatformTransactionManager manager) {
         this.mapper = mapper;
         this.identities = identities;
@@ -64,6 +67,7 @@ public class AuthServiceImpl implements AuthService {
         this.phones = phones;
         this.phoneLookup = phoneLookup;
         this.challenges = challenges;
+        this.bindingCodes = bindingCodes;
         transactions = new TransactionTemplate(manager);
         dummyHash = passwords.encode(java.util.UUID.randomUUID().toString());
     }
@@ -182,8 +186,63 @@ public class AuthServiceImpl implements AuthService {
                 }).data();
     }
 
+    private void requireMockBinding() {
+        if (!(dev.studio() || dev.enabled()) || !phones.configured() || !phoneLookup.configured()) {
+            throw new BusinessException(ErrorCode.PHONE_BINDING_UNAVAILABLE);
+        }
+    }
+
+    private String bindingDigest(long id, String phone, String challengeId, String code) {
+        return phoneLookup.hex("binding:" + id + ":" + phone + ":" + challengeId + ":" + code);
+    }
+
+    @Override
+    public AuthViews.BindingChallenge issueBindingCode(AuthRequests.BindingNumber input) {
+        long id = CurrentIdentity.customer().id();
+        requireMockBinding();
+        var customer = mapper.customerProfile(id);
+        if (customer == null || customer.getWxAppId() == null) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+        if (customer.getPhoneVerifiedAt() != null) throw new BusinessException(ErrorCode.PHONE_ALREADY_BOUND);
+        limiter.check("binding-send", Long.toString(id), 10, 60);
+        String challenge = java.util.UUID.randomUUID().toString();
+        String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+        // A new challenge supersedes this user's previous one, including after a number change.
+        bindingCodes.set("binding:" + id, bindingDigest(id, input.phone(), challenge, code),
+                java.time.Duration.ofSeconds(CODE_SECONDS));
+        return new AuthViews.BindingChallenge(challenge, code, CODE_SECONDS);
+    }
+
     @Override
     public AuthViews.CustomerProfile bindPhone(String key, AuthRequests.PhoneBinding request) {
+        long id = CurrentIdentity.customer().id();
+        if (request.phone() == null && request.challengeId() == null) return bindFixture(key, request);
+        requireMockBinding();
+        if (request.phone() == null || request.challengeId() == null || !request.phoneCode().matches("[0-9]{6}")) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR);
+        }
+        String digest = bindingDigest(id, request.phone(), request.challengeId(), request.phoneCode());
+        return idempotency.execute("confirmBinding", "POST", "/api/v1/app/me/phone-binding", key, digest,
+                AuthViews.CustomerProfile.class, () -> {
+                    var customer = mapper.customerProfile(id);
+                    if (customer == null || customer.getWxAppId() == null) throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    if (customer.getPhoneVerifiedAt() != null) throw new BusinessException(ErrorCode.PHONE_ALREADY_BOUND);
+                    limiter.check("binding-code", id + ":" + request.challengeId(), 5, CODE_SECONDS);
+                    // Consume in the binding transaction. Failed validation rolls the deletion back.
+                    if (!digest.equals(bindingCodes.take("binding:" + id))) {
+                        throw new BusinessException(ErrorCode.BINDING_CODE_INVALID);
+                    }
+                    try {
+                        // A displayed mock code must never turn into a phone-login credential.
+                        mapper.setCustomerPhoneLookup(id, phoneLookup.hash("mock-binding:+86" + request.phone()));
+                    } catch (DuplicateKeyException ex) {
+                        throw new BusinessException(ErrorCode.PHONE_ALREADY_BOUND);
+                    }
+                    mapper.setCustomerPhone(id, phones.encrypt(request.phone()));
+                    return new Outcome<>(200, profile(mapper.customerProfile(id)));
+                }).data();
+    }
+
+    private AuthViews.CustomerProfile bindFixture(String key, AuthRequests.PhoneBinding request) {
         long id = CurrentIdentity.customer().id();
         if (!phones.configured() || !dev.enabled()) {
             throw new BusinessException(ErrorCode.PHONE_BINDING_UNAVAILABLE);
@@ -219,6 +278,7 @@ public class AuthServiceImpl implements AuthService {
                     if (current.getWxAppId() == null) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
+                    bindingCodes.delete("binding:" + id);
                     mapper.setCustomerPhone(id, null);
                     mapper.setCustomerPhoneLookup(id, null);
                     return new Outcome<>(200, profile(mapper.customerProfile(id)));

@@ -25,6 +25,19 @@ public interface MerchantCustomerMapper extends BaseMapper<MerchantCustomer> {
     @Insert("INSERT INTO merchant_customer(merchant_id, user_id) VALUES(#{merchantId}, #{userId}) ON CONFLICT DO NOTHING")
     int ensureRelation(@Param("merchantId") long merchantId, @Param("userId") long userId);
 
+    // Count successful order, card and overtime receipts once. Wallet top-ups are not consumption.
+    @Select("""
+        <script>
+        SELECT user_id, SUM(CASE WHEN kind='RECEIPT' THEN amount_cent ELSE -amount_cent END)::bigint AS net_cent
+        FROM payment_record WHERE merchant_id=#{merchantId} AND status='SUCCEEDED'
+          AND (order_id IS NOT NULL OR visit_id IS NOT NULL OR member_card_id IS NOT NULL)
+          AND user_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        GROUP BY user_id
+        </script>
+        """)
+    List<Spending> spending(@Param("merchantId") long merchantId, @Param("ids") List<Long> ids);
+    record Spending(long userId, long netCent) { }
+
     /** 已确认未结清超时欠费（PAYMENT_DUE 的剩余应收合计）。 */
     @Select("SELECT COALESCE(SUM(GREATEST(overtime_amount_cent + adjustment_cent - paid_cent, 0)),0) "
             + "FROM visit_settlement WHERE merchant_id = #{merchantId} AND user_id = #{userId} "
@@ -41,7 +54,7 @@ public interface MerchantCustomerMapper extends BaseMapper<MerchantCustomer> {
     @Select("SELECT name FROM store WHERE id = #{storeId}")
     String storeName(long storeId);
 
-    @Select("SELECT id FROM customer_user WHERE nickname LIKE CONCAT('%', #{keyword}, '%') ORDER BY id LIMIT 200")
+    @Select("SELECT id FROM customer_user WHERE nickname LIKE CONCAT('%', #{keyword}::text, '%') ORDER BY id LIMIT 200")
     List<Long> userIdsByNickname(String keyword);
 
     @Update("UPDATE merchant_customer SET blocked = #{blocked}, block_reason = #{reason} "

@@ -64,6 +64,45 @@ class CustomerProfileIntegrationTest {
         return json.readTree(response.getContentAsByteArray()).path("data");
     }
 
+    @Test void wechatBindingRequiresLatestCodeForThisAccountAndNumber() throws Exception {
+        String customer = login("bind"), another = login("other");
+        String path = "/app/me/phone-binding";
+        String phone = "139" + String.format("%08d", java.util.concurrent.ThreadLocalRandom.current().nextInt(100000000));
+        var issue = post(path + "/challenge").header("Authorization", customer)
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of("phone", phone)));
+        var old = json.readTree(mvc.perform(issue).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsByteArray()).path("data");
+        var active = json.readTree(mvc.perform(issue).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andReturn().getResponse().getContentAsByteArray()).path("data");
+        assertTrue(active.required("code").asText().matches("[0-9]{6}"));
+        assertNotEquals(active.path("challengeId"), old.path("challengeId"));
+        var body = json.createObjectNode().put("phone", phone);
+        body.set("challengeId", old.path("challengeId"));
+        body.set("phoneCode", old.path("code"));
+        var bind = post(path).header("Authorization", customer).header("Idempotency-Key", prefix + "bind")
+                .contentType("application/json");
+        mvc.perform(bind.content(body.toString())).andExpect(status().isUnprocessableEntity());
+        body.set("challengeId", active.path("challengeId"));
+        body.set("phoneCode", active.path("code"));
+        mvc.perform(post(path).header("Authorization", another).header("Idempotency-Key", prefix + "other")
+                .contentType("application/json").content(body.toString())).andExpect(status().isUnprocessableEntity());
+        mvc.perform(bind.content(body.put("phone", "138" + phone.substring(3)).toString()))
+                .andExpect(status().isUnprocessableEntity());
+        body.put("phone", phone);
+        var request = bind.content(body.toString());
+        String masked = "139****" + phone.substring(7);
+        for (int i=0; i<2; i++) mvc.perform(request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.phoneMasked").value(masked));
+        assertEquals(masked, me(login("bind")).path("phoneMasked").asText());
+        assertFalse(me(another).path("phoneVerified").asBoolean());
+        mvc.perform(delete(path).header("Authorization", customer).header("Idempotency-Key", prefix + "delete"))
+                .andExpect(status().isOk());
+        mvc.perform(post(path).header("Authorization", customer).header("Idempotency-Key", prefix + "again")
+                .contentType("application/json").content(body.toString())).andExpect(status().isUnprocessableEntity());
+        assertFalse(me(customer).path("phoneVerified").asBoolean());
+    }
+
     private static String photo(String format, int width) throws Exception {
         var output = new ByteArrayOutputStream();
         var image = new BufferedImage(width, 256, BufferedImage.TYPE_INT_RGB);

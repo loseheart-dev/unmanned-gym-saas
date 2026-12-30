@@ -40,7 +40,7 @@ public class ExpiringValues {
         db.update(SAVE,key,value,ttl.toMillis());
     }
 
-    @Scheduled(fixedDelay=300000)
+    @Scheduled(initialDelay=300000, fixedDelay=300000)
     public void purge() {
         db.update("DELETE FROM ephemeral_value WHERE expires_at<=clock_timestamp()");
     }

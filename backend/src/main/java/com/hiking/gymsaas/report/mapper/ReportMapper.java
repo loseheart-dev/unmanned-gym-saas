@@ -140,17 +140,19 @@ public interface ReportMapper {
     long noShowCount(@Param("merchantId") long merchantId, @Param("storeId") Long storeId,
                      @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
-    @Select("SELECT COUNT(DISTINCT v.id) FROM visit_session v WHERE v.merchant_id = #{merchantId} "
+    @Select("SELECT COUNT(DISTINCT v.id) FROM visit_session v LEFT JOIN booking_order o ON o.id=v.last_order_id WHERE v.merchant_id = #{merchantId} "
             + "AND v.entry_at < #{to} AND (v.exit_at IS NULL OR v.exit_at > #{from}) "
-            + "AND (v.exit_at IS NULL OR v.exit_at >= #{to}) AND v.authorized_end_at < LEAST(#{to}, LOCALTIMESTAMP(3)) "
+            + "AND (v.exit_at IS NULL OR v.exit_at >= #{to}) AND mono_exit_deadline(v.authorized_end_at,o.rule_snapshot) < LEAST(#{to}, LOCALTIMESTAMP(3)) "
             + "AND (CAST(#{storeId} AS text) IS NULL OR v.store_id = #{storeId})")
     long overdueVisitCount(@Param("merchantId") long merchantId, @Param("storeId") Long storeId,
                            @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     @Select("SELECT COUNT(*) FROM review_task WHERE merchant_id = #{merchantId} "
             + "AND (CAST(#{storeId} AS bigint) IS NULL OR store_id = #{storeId}) AND (category = #{category} OR (#{category}='INFERRED_DEPARTURE' "
-            + "AND category='SUSPECTED_EXIT' AND evidence->>'source'='CAMERA' AND evidence->'lastReviewAction'->>'action'='DEPARTURE')) "
-            + "AND resolved_at >= #{from} AND resolved_at < #{to}")
+            + "AND category='SUSPECTED_EXIT' AND evidence->>'source'='CAMERA' "
+            + "AND (evidence->>'autoExit'='true' OR evidence->'lastReviewAction'->>'action'='DEPARTURE'))) "
+            + "AND (CASE WHEN evidence->>'autoExit'='true' THEN created_at ELSE resolved_at END) >= #{from} "
+            + "AND (CASE WHEN evidence->>'autoExit'='true' THEN created_at ELSE resolved_at END) < #{to}")
     long resolvedCategoryCount(@Param("merchantId") long merchantId, @Param("storeId") Long storeId, @Param("category") String category,
                                @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 

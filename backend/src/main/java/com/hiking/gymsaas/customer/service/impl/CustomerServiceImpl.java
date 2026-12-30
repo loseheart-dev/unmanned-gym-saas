@@ -43,6 +43,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class CustomerServiceImpl implements CustomerService {
+    private final com.hiking.gymsaas.account.service.PhoneCipher phones;
     private final MerchantCustomerMapper relations;
     private final CreditEventMapper creditEvents;
     private final CustomerUserMapper users;
@@ -53,7 +54,9 @@ public class CustomerServiceImpl implements CustomerService {
 
     public CustomerServiceImpl(MerchantCustomerMapper relations, CreditEventMapper creditEvents,
                                CustomerUserMapper users, BookingOrderMapper orders, VisitMapper visits,
-                               ReviewTaskMapper reviewTasks, IdempotencyService idempotency) {
+                               ReviewTaskMapper reviewTasks, IdempotencyService idempotency,
+                               com.hiking.gymsaas.account.service.PhoneCipher phones) {
+        this.phones = phones;
         this.relations = relations;
         this.creditEvents = creditEvents;
         this.users = users;
@@ -112,8 +115,12 @@ public class CustomerServiceImpl implements CustomerService {
             }
         }
         var page = relations.selectPage(query.toPage(), filter);
-        return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(),
-                page.getRecords().stream().map(this::customerView).toList());
+        var totals = page.getRecords().isEmpty() ? Map.<Long, Long>of()
+                : relations.spending(merchantId, page.getRecords().stream().map(MerchantCustomer::getUserId).toList())
+                        .stream().collect(java.util.stream.Collectors.toMap(
+                                MerchantCustomerMapper.Spending::userId, MerchantCustomerMapper.Spending::netCent));
+        return new PageResult<>(page.getCurrent(), page.getSize(), page.getTotal(), page.getRecords().stream()
+                .map(row -> customerView(row, totals.getOrDefault(row.getUserId(), 0L))).toList());
     }
 
     @Override
@@ -225,7 +232,8 @@ public class CustomerServiceImpl implements CustomerService {
                             now.minusDays(30));
                     var relation = relations.relation(merchantId, original.getUserId());
                     LocalDateTime until = CustomerRules.restrictionAfterReversal(recentNoShows, now,
-                            relation == null ? null : relation.getBookingRestrictedUntil());
+                            relation == null ? null : relation.getBookingRestrictedUntil(),
+                            CustomerRules.noShowLimit(order));
                     if (until == null) {
                         relations.releaseRestriction(merchantId, original.getUserId());
                     } else {
@@ -279,15 +287,22 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     private CustomerViews.Customer customerView(MerchantCustomer relation) {
+        long total = relations.spending(relation.getMerchantId(), List.of(relation.getUserId())).stream()
+                .mapToLong(MerchantCustomerMapper.Spending::netCent).sum();
+        return customerView(relation, total);
+    }
+
+    private CustomerViews.Customer customerView(MerchantCustomer relation, long total) {
         var user = users.selectById(relation.getUserId());
         Long inStore = relations.inStoreVisit(relation.getMerchantId(), relation.getUserId());
         return new CustomerViews.Customer(relation.getUserId().toString(),
-                user == null ? null : user.getNickname(), CustomerRules.maskedPhone(false),
+                user == null ? null : user.getNickname(),
+                user == null || user.getPhoneVerifiedAt() == null ? null : phones.mask(user.getPhoneCiphertext()),
                 Boolean.TRUE.equals(relation.getBlocked()), relation.getBlockReason(),
                 relation.getCreditScore() == null ? 100 : relation.getCreditScore(),
                 at(relation.getBookingRestrictedUntil()),
                 relations.outstanding(relation.getMerchantId(), relation.getUserId()),
-                inStore == null ? null : inStore.toString());
+                total, inStore == null ? null : inStore.toString());
     }
 
     private CustomerViews.CreditEvent creditView(CreditEvent event) {

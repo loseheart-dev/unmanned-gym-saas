@@ -39,7 +39,16 @@ public final class CustomerRules {
      */
     public static LocalDateTime restrictionAfterReversal(long recentNoShows, LocalDateTime nowUtc,
                                                           LocalDateTime currentUntil) {
-        if (recentNoShows < 3) return null;
+        return restrictionAfterReversal(recentNoShows, nowUtc, currentUntil, 3);
+    }
+
+    public static int noShowLimit(com.hiking.gymsaas.booking.model.entity.BookingOrder order) {
+        return order.getRuleSnapshot() == null ? 3 : order.getRuleSnapshot().path("noShowLimit").asInt(3);
+    }
+
+    public static LocalDateTime restrictionAfterReversal(long recentNoShows, LocalDateTime nowUtc,
+                                                         LocalDateTime currentUntil, int limit) {
+        if (recentNoShows < limit) return null;
         LocalDateTime policyUntil = nowUtc.plusDays(7);
         return currentUntil != null && currentUntil.isAfter(policyUntil) ? currentUntil : policyUntil;
     }
