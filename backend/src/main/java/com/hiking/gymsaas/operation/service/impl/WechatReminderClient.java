@@ -8,6 +8,7 @@ import java.util.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
+import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 
 @Component
@@ -61,8 +62,11 @@ class WechatReminderClient {
 
     private synchronized String accessToken() throws Exception {
         if (token!=null && System.currentTimeMillis()<expiresAt) return token;
-        String body=http.post().uri("/stable_token").body(Map.of("grant_type","client_credential",
-                "appid",appId,"secret",secret,"force_refresh",false)).retrieve().body(String.class);
+        // 微信网关会对分块请求返回 HTTP 412。预先序列化，使请求携带准确的 Content-Length。
+        byte[] payload=JSON.writeValueAsBytes(Map.of("grant_type","client_credential",
+                "appid",appId,"secret",secret,"force_refresh",false));
+        String body=http.post().uri("/stable_token").contentType(MediaType.APPLICATION_JSON)
+                .body(payload).retrieve().body(String.class);
         JsonNode result=JSON.readTree(body);
         String value=result.path("access_token").asText("");
         if (value.isBlank()) throw new IllegalStateException("WeChat token unavailable");
@@ -90,10 +94,11 @@ class WechatReminderClient {
         try { key=accessToken(); }
         catch (Exception unavailable) { return new Outcome(Result.RETRY,null); }
         try {
-            var body=http.post().uri("/message/subscribe/send?access_token={token}",key).body(Map.of(
+            byte[] payload=JSON.writeValueAsBytes(Map.of(
                     "touser",openid,"template_id",template.id,"data",data,"miniprogram_state",state,
-                    "page","pages/index?"+(entry?"reminderOrder":"reminderVisit")+"="+target))
-                    .retrieve().body(String.class);
+                    "page","pages/index?"+(entry?"reminderOrder":"reminderVisit")+"="+target));
+            var body=http.post().uri("/message/subscribe/send?access_token={token}",key)
+                    .contentType(MediaType.APPLICATION_JSON).body(payload).retrieve().body(String.class);
             var code=JSON.readTree(body).path("errcode");
             if (!code.isIntegralNumber()) return new Outcome(Result.UNKNOWN,null);
             int error=code.asInt();

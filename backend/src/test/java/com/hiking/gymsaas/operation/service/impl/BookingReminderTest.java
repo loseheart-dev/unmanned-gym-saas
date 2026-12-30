@@ -27,8 +27,14 @@ class BookingReminderTest {
         .withProperty("app.wechat.reminders.entry-fields","thing1=store,time2=time")
         .withProperty("app.wechat.reminders.end-fields","time3=time,thing4=note");
     private static final String BASE="https://api.weixin.qq.com/cgi-bin/";
+    private static void fixedLength(org.springframework.http.client.ClientHttpRequest request) {
+        var headers=request.getHeaders();
+        assertEquals(MediaType.APPLICATION_JSON,headers.getContentType());
+        assertTrue(headers.getContentLength()>0,"微信网关要求明确的请求长度");
+    }
     private void token() {
         wx.expect(requestTo(BASE+"stable_token")).andExpect(method(HttpMethod.POST))
+          .andExpect(BookingReminderTest::fixedLength)
           .andRespond(withSuccess("{\"access_token\":\"stub\",\"expires_in\":7200}",MediaType.APPLICATION_JSON));
     }
 
@@ -36,6 +42,7 @@ class BookingReminderTest {
         var client=new WechatReminderClient(http,env);
         assertFalse(client.enabled());
         var service=new BookingReminderService(null,null,client);
+        assertTrue(service.setup(1).templates().isEmpty());
         assertTrue(service.options(1,1,List.of()).templates().isEmpty());
         service.scan();
         wx.verify();
@@ -45,6 +52,7 @@ class BookingReminderTest {
         var client=new WechatReminderClient(http,env.withProperty("app.wechat.reminders.enabled","true"));
         token();
         wx.expect(requestTo(BASE+"message/subscribe/send?access_token=stub"))
+          .andExpect(BookingReminderTest::fixedLength)
           .andExpect(content().json("""
             {"touser":"test","template_id":"arrival","miniprogram_state":"trial",
              "page":"pages/index?reminderOrder=123","data":{"thing1":{"value":"门店"},"time2":{"value":"2027-01-01 01:00"}}}
@@ -73,6 +81,8 @@ class BookingReminderTest {
             }
             long m=db.queryForObject("INSERT INTO merchant(name) VALUES('test') RETURNING id",Long.class);
             long u=db.queryForObject("INSERT INTO customer_user(wx_app_id,openid) VALUES('reminder-test','user') RETURNING id",Long.class);
+            assertEquals(new BookingReminderService.Setup(Long.toString(u),Map.of("ENTRY","arrival","END","renew")),service.setup(u));
+            assertTrue(service.setup(-1).templates().isEmpty());
             db.update("INSERT INTO merchant_customer(merchant_id,user_id) VALUES(?,?)",m,u);
             long s=db.queryForObject("""
                 INSERT INTO store(merchant_id,name,address,images,open_time,close_time,capacity,is_24h)
