@@ -3,6 +3,7 @@ package com.hiking.gymsaas.device.service.impl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hiking.gymsaas.common.security.DevAccess;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -33,8 +34,8 @@ public class StudioProtocol {
     public static final String CALLBACK="/events";
     public static final String HEADER="X-Mono-Loopback";
     static final List<Integer> TYPES=List.of(10004,10005,10006,10007);
-    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
-            .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+            .proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json;
     private final String access=secret(), guard=secret(), appSecret=secret();
     private final Map<Integer,KeyPair> keys=new ConcurrentHashMap<>();
@@ -60,8 +61,17 @@ public class StudioProtocol {
     private static boolean equal(String expected,String supplied) {
         return supplied!=null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),supplied.getBytes(StandardCharsets.UTF_8));
     }
-    public boolean allowed(String ip,String value) {
-        return "127.0.0.1".equals(ip) && equal(guard,value);
+    public boolean allowed(HttpServletRequest request) {
+        if (!"127.0.0.1".equals(request.getRemoteAddr()) || !"127.0.0.1".equals(request.getLocalAddr()))
+            return false;
+        // Direct simulator calls never pass through a proxy. Forwarding headers can only deny access.
+        for (var names=request.getHeaderNames(); names.hasMoreElements();) {
+            String name=names.nextElement().toLowerCase(Locale.ROOT);
+            if (name.equals("forwarded") || name.startsWith("x-forwarded-")
+                    || name.equals("x-real-ip") || name.equals("via")) return false;
+        }
+        var values=request.getHeaders(HEADER);
+        return values.hasMoreElements() && equal(guard,values.nextElement()) && !values.hasMoreElements();
     }
     public boolean valid(String value) { return equal(access,value); }
     public Map<String,Object> token(Map<String,String> form) {
@@ -75,7 +85,7 @@ public class StudioProtocol {
             try {
                 var generator=KeyPairGenerator.getInstance("RSA");
                 // EPS private-key encoding is a legacy compatibility format. Access is independently authenticated.
-                generator.initialize(512);
+                generator.initialize(2048);
                 return generator.generateKeyPair();
             } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
         });
@@ -89,7 +99,7 @@ public class StudioProtocol {
 
     private static String encode(String text) { return URLEncoder.encode(text,StandardCharsets.UTF_8); }
     private JsonNode send(String path,String body,String mime,long ref) throws Exception {
-        var request=HttpRequest.newBuilder(URI.create(root+path)).timeout(Duration.ofSeconds(2))
+        var request=HttpRequest.newBuilder(URI.create(root+path)).timeout(Duration.ofSeconds(8))
                 .header(HEADER,guard).header("Content-Type",mime).header("X-Mono-Delivery",Long.toString(ref))
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         var response=http.send(request,HttpResponse.BodyHandlers.ofByteArray());

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 public class SimulatorController {
     private final StudioProtocol protocol;
     private final StudioGateway gateway;
+    private final com.hiking.gymsaas.device.service.DeviceGateway commands;
     private static final String BASE=StudioProtocol.PREFIX+StudioProtocol.SAAS;
 
     @PostMapping(value=StudioProtocol.PREFIX+StudioProtocol.TOKEN, consumes="application/x-www-form-urlencoded")
@@ -64,14 +65,14 @@ public class SimulatorController {
     @PostMapping("/admin/studio/{store}/devices/{device}/passes/{pass}/revoke")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<?> revoke(@PathVariable long store,@PathVariable long device,@PathVariable long pass) {
-        gateway.revoke(store,device,pass);
+        commands.revokePass(store,device,pass);
         return ApiResponse.ok(true);
     }
 
     @PostMapping("/admin/studio/{store}/devices/{device}/passes/{pass}/reissue")
     @PreAuthorize("hasRole('ADMIN')")
     public ApiResponse<?> reissue(@PathVariable long store,@PathVariable long device,@PathVariable long pass) {
-        return ApiResponse.ok(gateway.reissue(store,device,pass));
+        return ApiResponse.ok(commands.reissuePass(store,device,pass));
     }
 
     public record Input(String event, String code) {}

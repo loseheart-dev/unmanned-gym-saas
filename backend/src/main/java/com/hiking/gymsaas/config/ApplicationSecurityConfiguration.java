@@ -35,7 +35,7 @@ public class ApplicationSecurityConfiguration {
                             var protocol = simulator.getIfAvailable();
                             var request = context.getRequest();
                             return new org.springframework.security.authorization.AuthorizationDecision(
-                                    protocol != null && protocol.allowed(request.getRemoteAddr(),request.getHeader("X-Mono-Loopback")));
+                                    protocol != null && protocol.allowed(request));
                         })
                         .requestMatchers(HttpMethod.POST, "/admin/auth/login", "/app/auth/wechat-login",
                                 "/app/auth/phone-challenges", "/app/auth/phone-login", "/dev/auth/customer-login").permitAll()

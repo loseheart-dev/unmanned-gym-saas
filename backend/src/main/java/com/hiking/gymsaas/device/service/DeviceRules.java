@@ -1,12 +1,13 @@
 package com.hiking.gymsaas.device.service;
 
+import com.hiking.gymsaas.booking.model.entity.BookingOrder;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 门禁规则纯函数（Q049–Q059）：
- * 开门窗口 = 预约开始前 5 分钟（还需有效授权）到预约结束；
+ * 入场宽限按下单快照，离场宽限只影响计费，不延长入场资格；
  * 本人确认入场必须"可靠执行成功 + 订单仍有效 + 门店允许入场 + 成功结果 5 分钟内"；
  * UNKNOWN 不等于失败，不允许自动重试；FAILED 在窗口内可安全重试。
  */
@@ -23,6 +24,17 @@ public final class DeviceRules {
                 && capabilities.path("remoteOpen").booleanValue();
     }
 
+    public static LocalDateTime accessStart(BookingOrder order) {
+        var rule = order.getRuleSnapshot();
+        int grace = rule == null || "v1.0".equals(rule.path("version").asText()) ? EARLY_OPEN_MINUTES
+                : rule.path("entryGraceMinutes").asInt(EARLY_OPEN_MINUTES);
+        return order.getStartAt().minusMinutes(grace);
+    }
+
+    public static boolean openWindow(LocalDateTime nowUtc, BookingOrder order) {
+        return nowUtc != null && nowUtc.isBefore(order.getEndAt()) && !nowUtc.isBefore(accessStart(order));
+    }
+
     public static boolean openWindow(LocalDateTime nowUtc, LocalDateTime startAt, LocalDateTime endAt) {
         if (startAt == null || endAt == null) return false;
         return nowUtc.isBefore(endAt) && !nowUtc.isBefore(startAt.minusMinutes(EARLY_OPEN_MINUTES));
@@ -30,6 +42,13 @@ public final class DeviceRules {
 
     public static LocalDateTime confirmEntryExpiresAt(LocalDateTime executedAt) {
         return executedAt == null ? null : executedAt.plusMinutes(CONFIRM_WINDOW_MINUTES);
+    }
+
+    public static boolean canConfirmEntry(String operationStatus, BookingOrder order, LocalDateTime executedAt,
+                                          boolean admissionAllowed, LocalDateTime nowUtc) {
+        return "SUCCEEDED".equals(operationStatus) && "RESERVED".equals(order.getStatus()) && admissionAllowed
+                && openWindow(executedAt, order) && openWindow(nowUtc, order) && !nowUtc.isBefore(executedAt)
+                && nowUtc.isBefore(confirmEntryExpiresAt(executedAt));
     }
 
     public static boolean canConfirmEntry(String operationStatus, String orderStatus, LocalDateTime executedAt,

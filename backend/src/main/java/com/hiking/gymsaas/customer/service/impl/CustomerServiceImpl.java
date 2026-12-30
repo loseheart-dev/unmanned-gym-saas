@@ -335,7 +335,7 @@ public class CustomerServiceImpl implements CustomerService {
                 visit.getStatus(), at(visit.getEntryAt()), at(visit.getExitAt()), visit.getEntrySource(),
                 visit.getExitSource(), at(visit.getAuthorizedEndAt()),
                 visit.getLastOrderId() == null ? null : visit.getLastOrderId().toString(),
-                used, Boolean.TRUE.equals(visit.getReviewRequired()));
+                used, Boolean.TRUE.equals(visit.getReviewRequired()), visits.exitGrace(visit.getLastOrderId()));
     }
 
     private OffsetDateTime at(LocalDateTime utc) { return utc == null ? null : utc.atOffset(ZoneOffset.UTC); }

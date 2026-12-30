@@ -53,7 +53,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@SpringBootTest(properties = {"app.studio.enabled=true","app.wechat.app-id=studio-test"}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(properties = {"APP_STUDIO_QUICK_TEST_ENABLED=false","app.studio.enabled=true","app.wechat.app-id=studio-test"}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc(print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "FOUNDATION_DB_URL", matches = ".+")
@@ -63,6 +63,7 @@ class FoundationIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.hiking.gymsaas.store.service.impl.BookingCalendar calendar;
     @Autowired PasswordEncoder passwords;
     @Autowired IdentityService identities;
     @Autowired com.hiking.gymsaas.common.security.JwtTokens testTokens;
@@ -396,7 +397,7 @@ class FoundationIntegrationTest {
         for (String kind : List.of("LIGHT","CAMERA")) {
             jdbc.update("INSERT INTO device(merchant_id,store_id,name,device_type,direction,provider,provider_account_ref,provider_device_id,capabilities) VALUES(?,?,?,?,'ENVIRONMENT','MOCK',?,?,jsonb_build_object())",merchantA,store,kind,kind,prefix,kind);
         }
-        if (source.equals("MINUTE_REFUND")) jdbc.update("UPDATE store SET message_health='HEALTHY',last_human_alarm_at=LOCALTIMESTAMP(3)-INTERVAL '20 MINUTE',last_message_observed_at=LOCALTIMESTAMP(3) WHERE id=?",store);
+        if (source.equals("MINUTE_REFUND")) jdbc.update("UPDATE store SET quiet_seconds=180,light_off_delay_seconds=120,message_health='HEALTHY',last_human_alarm_at=LOCALTIMESTAMP(3)-INTERVAL '20 MINUTE',last_message_observed_at=LOCALTIMESTAMP(3) WHERE id=?",store);
         long entry = jdbc.queryForObject("SELECT id FROM device WHERE scan_code=?",Long.class,prefix+"ENTRY");
         long exit = jdbc.queryForObject("SELECT id FROM device WHERE scan_code=?",Long.class,prefix+"EXIT");
         jdbc.update("UPDATE device SET online_status='ONLINE' WHERE store_id=?",store);
@@ -663,6 +664,82 @@ class FoundationIntegrationTest {
     }
 
     @Test
+    void calendarRefillsSevenDaysAcrossMidnightWithoutOverwritingManualClosures() {
+        long store = insertStore(merchantA);
+        jdbc.update("""
+            UPDATE store SET status='OPEN',open_time='22:00',close_time='02:00',ends_next_day=TRUE,
+            slot_minutes=15,slot_price_cent=750 WHERE id=?
+            """,store);
+        var day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(6);
+        var from=day.atStartOfDay().minusHours(8);
+        var to=from.plusDays(1);
+        calendar.refill();
+        jdbc.update("UPDATE store_slot SET price_cent=625,status='CLOSED' WHERE store_id=? AND start_at=?",store,from);
+        calendar.refill();
+        assertEquals(16,count("""
+            SELECT COUNT(*) FROM store_slot WHERE store_id=? AND start_at>=? AND start_at<?
+            AND end_at-start_at=INTERVAL '15 minutes'
+            """,store,from,to));
+        assertEquals(1,count("SELECT COUNT(*) FROM store_slot WHERE store_id=? AND price_cent=625 AND status='CLOSED'",store));
+        assertEquals(0,count("SELECT COUNT(*) FROM store_slot WHERE store_id=? AND start_at>=?",store,to));
+    }
+
+    @Test
+    void previewProtectsSoldSlotsFreezesEveryRuleAndReplacesOnlyTheUnsoldGrid() throws Exception {
+        long store = insertStore(merchantA);
+        String path = "/admin/stores/" + store;
+        jdbc.update("UPDATE store SET status='OPEN' WHERE id=?",store);
+        var day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(2);
+        var start = day.atStartOfDay();
+        jdbc.update("""
+            INSERT INTO store_slot(merchant_id,store_id,start_at,end_at,capacity,price_cent,reserved_count)
+            VALUES(?,?,?,?,10,1000,1)
+            """,merchantA,store,start,start.plusHours(1));
+        var body = json.createObjectNode().put("openTime","08:00:00").put("closeTime","22:00:00")
+                .put("is24h",false).put("endsNextDay",false).put("capacity",10)
+                .put("slotMinutes",30).put("slotPriceCent",900).put("overtimePriceCent",50)
+                .put("overtimeCapCent",1950).put("entryGraceMinutes",0).put("exitGraceMinutes",8)
+                .put("noShowPenalty",7).put("noShowLimit",2).put("inactivityMinutes",9)
+                .put("quietSeconds",4).put("lightOffDelaySeconds",2).put("reason","按半小时预约");
+        var preview=post(path+"/rule-preview").header("Authorization",bearer(tokenA)).contentType("application/json");
+        mvc.perform(preview.content(body.toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canApply").value(false));
+        jdbc.update("UPDATE store_slot SET reserved_count=0 WHERE store_id=?",store);
+        mvc.perform(preview.content(body.deepCopy().put("slotMinutes",25).toString())).andExpect(status().isBadRequest());
+        mvc.perform(preview.content(body.deepCopy().put("exitGraceMinutes",61).toString())).andExpect(status().isBadRequest());
+        var approved=mvc.perform(preview.content(body.toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canApply").value(true)).andReturn().getResponse();
+        body.put("previewHash",json.readTree(approved.getContentAsString()).at("/data/previewHash").asText());
+        var version=mvc.perform(get(path).header("Authorization",bearer(tokenA)))
+                .andExpect(status().isOk()).andReturn().getResponse().getHeader("ETag");
+        mvc.perform(put(path+"/rules").header("Authorization",bearer(tokenA))
+                .header("If-Match",version).header("Idempotency-Key",prefix+"-changed")
+                .contentType("application/json").content(body.deepCopy().put("noShowPenalty",9).toString()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PREVIEW_STALE"));
+        mvc.perform(put(path+"/rules").header("Authorization",bearer(tokenA))
+                .header("If-Match",version).header("Idempotency-Key",prefix+"-apply")
+                .contentType("application/json").content(body.toString())).andExpect(status().isOk());
+        var detail=mvc.perform(get(path).header("Authorization",bearer(tokenA))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.quietSeconds").value(4))
+                .andExpect(jsonPath("$.data.lightOffDelaySeconds").value(2))
+                .andExpect(jsonPath("$.data.inactivityMinutes").value(9))
+                .andExpect(jsonPath("$.data.noShowLimit").value(2)).andReturn().getResponse();
+        assertNotEquals(version,detail.getHeader("ETag"));
+        mvc.perform(get("/app/stores/"+store)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.slotMinutes").value(30))
+                .andExpect(jsonPath("$.data.entryGraceMinutes").value(0))
+                .andExpect(jsonPath("$.data.exitGraceMinutes").value(8));
+        mvc.perform(get("/app/stores/"+store+"/slots?date="+day)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(28))
+                .andExpect(jsonPath("$.data.items[0].priceCent").value(900));
+        assertEquals(1,count("SELECT count(*) FROM store_slot WHERE store_id=? AND closed_by_rule AND status='CLOSED'",store));
+        assertEquals(0,count("""
+            SELECT count(*) FROM store_slot a JOIN store_slot b ON b.store_id=a.store_id AND b.id>a.id
+            WHERE a.store_id=? AND b.start_at<a.end_at AND b.end_at>a.start_at AND a.status='OPEN' AND b.status='OPEN'
+            """,store));
+    }
+
+    @Test
     void rulesRestoreOnlyAutomaticallyClosedSlotsAndKeepLongPrices() throws Exception {
         long store = insertStore(merchantA);
         String path = "/admin/stores/" + store;
@@ -739,7 +816,7 @@ class FoundationIntegrationTest {
         mvc.perform(get("/admin/me").header("Authorization", bearer(second))).andExpect(status().isUnauthorized());
         mvc.perform(post("/admin/auth/logout").header("Authorization", bearer(tokenA))).andExpect(status().isUnauthorized());
         assertEquals(1, count("SELECT COUNT(*) FROM business_event WHERE merchant_id=? AND event_type='ADMIN_LOGOUT'", merchantA));
-        assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+        assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
     }
 
     @Test
@@ -847,10 +924,10 @@ class FoundationIntegrationTest {
                 .andExpect(status().isOk()).andExpect(header().string("ETag", first.getResponse().getHeader("ETag")));
         mvc.perform(rename(tokenA, "rename-key-001", etag, "Changed request", "manual change"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
-        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
         assertEquals(1, count("SELECT COUNT(*) FROM business_event WHERE merchant_id=? AND event_type='MERCHANT_NAME_CHANGED'", merchantA));
         assertEquals(prefix + "B", jdbc.queryForObject("SELECT name FROM merchant WHERE id=?", String.class, merchantB));
-        String snapshot = jdbc.queryForObject("SELECT result_snapshot FROM api_request WHERE principal_id=?", String.class, adminA);
+        String snapshot = jdbc.queryForObject("SELECT result_snapshot FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", String.class, adminA);
         assertFalse(snapshot.contains(tokenA));
         assertFalse(snapshot.contains("password"));
         String auditRequest = jdbc.queryForObject("SELECT request_id FROM business_event WHERE merchant_id=? AND event_type='MERCHANT_NAME_CHANGED'", String.class, merchantA);
@@ -869,7 +946,7 @@ class FoundationIntegrationTest {
                 .header("If-Match", etag).contentType("application/json")
                 .content("{\"name\":\"bad\",\"reason\":\"test\",\"merchantId\":\"" + merchantB + "\"}"))
                 .andExpect(status().isBadRequest());
-        assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+        assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
         assertEquals(prefix + "A", jdbc.queryForObject("SELECT name FROM merchant WHERE id=?", String.class, merchantA));
     }
 
@@ -988,7 +1065,7 @@ class FoundationIntegrationTest {
             start.countDown();
             for (var future : futures) assertEquals("Once", future.get(15, java.util.concurrent.TimeUnit.SECONDS).data().get("name"));
         }
-        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
         assertEquals(1, count("SELECT COUNT(*) FROM business_event WHERE merchant_id=? AND event_type='CONCURRENT_TEST'", merchantA));
     }
 
@@ -1025,14 +1102,14 @@ class FoundationIntegrationTest {
                         audit.append(merchantA, "ROLLBACK_TEST", "MERCHANT", merchantA, "test", Map.of("summary", "must rollback"));
                         throw new IllegalStateException("forced failure");
                     }));
-            assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+            assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
             assertEquals(0, count("SELECT COUNT(*) FROM business_event WHERE merchant_id=? AND event_type='ROLLBACK_TEST'", merchantA));
             assertEquals(prefix + "A", jdbc.queryForObject("SELECT name FROM merchant WHERE id=?", String.class, merchantA));
             idempotency.execute("rollbackTest", "PATCH", "/api/v1/admin/merchant", "rollback-key", Map.of("name", "Rollback"), Map.class,
                     () -> new IdempotencyService.Outcome<>(200, Map.of("accepted", true)));
             return null;
         });
-        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
     }
 
     @Test
@@ -1056,8 +1133,8 @@ class FoundationIntegrationTest {
         });
         as(identityB, () -> idempotency.execute("scopeTest", "POST", "/api/v1/admin/test/1", "shared-key", Map.of(), Map.class,
                 () -> new IdempotencyService.Outcome<>(200, Map.of("id", "B"))));
-        assertEquals(2, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
-        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminB));
+        assertEquals(2, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
+        assertEquals(1, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminB));
     }
 
     @Test
@@ -1069,7 +1146,7 @@ class FoundationIntegrationTest {
                         merchants.rename(merchantA, "must rollback");
                         return new IdempotencyService.Outcome<>(200, Map.of("accessToken", "never-store-this"));
                     }));
-            assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_id=?", adminA));
+            assertEquals(0, count("SELECT COUNT(*) FROM api_request WHERE principal_type='ADMIN' AND principal_id=?", adminA));
             idempotency.execute("revokedReplay", "POST", "/api/v1/admin/test", "revoked-key", Map.of(), Map.class,
                     () -> new IdempotencyService.Outcome<>(200, Map.of("accepted", true)));
             jdbc.update("UPDATE admin_user SET token_version=token_version+1 WHERE id=?", adminA);
@@ -1227,6 +1304,14 @@ class FoundationIntegrationTest {
         jdbc.update("INSERT INTO admin_user(merchant_id,username,password_hash,role,permissions) VALUES(?,?,?,?,?)",
                 merchant, prefix + suffix, passwordHash, role, permissions);
         return jdbc.queryForObject("SELECT id FROM admin_user WHERE username=?", Long.class, prefix + suffix);
+    }
+
+    @Test
+    void studioAloneDoesNotEnableQuickTests() throws Exception {
+        String path="/admin/studio/"+insertStore(merchantA)+"/quick-tests";
+        visitHttp("GET",path,tokenA,null,404,false);
+        visitHttp("POST",path,tokenA,Map.of("gateId","1","userId","1","scenario","ENTRY"),404,false);
+        visitHttp("POST",path+"/1/clear",tokenA,Map.of(),404,false);
     }
 
     @Test

@@ -35,6 +35,10 @@ public final class VisitRules {
         return new com.hiking.gymsaas.visit.model.vo.VisitViews.BaseCharge(order.getId(),elapsed,minutes,prepaid,usage,prepaid-usage);
     }
 
+    public static LocalDateTime billingEnd(LocalDateTime end, com.fasterxml.jackson.databind.JsonNode rule) {
+        return end.plusMinutes(rule == null ? 0 : rule.path("exitGraceMinutes").asInt(0));
+    }
+
     /** 超时分钟：仅计算 authorizedEndAt 之后的部分，向上取整分钟。 */
     public static long overtimeMinutes(LocalDateTime authorizedEndAt, LocalDateTime exitAt) {
         if (authorizedEndAt == null || exitAt == null || !exitAt.isAfter(authorizedEndAt)) return 0;

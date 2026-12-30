@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.booking.service.impl;
 
+import com.hiking.gymsaas.device.service.DeviceGateway;
 import com.hiking.gymsaas.booking.mapper.BookingMapper;
 import com.hiking.gymsaas.booking.mapper.BookingOrderMapper;
 import com.hiking.gymsaas.booking.mapper.CancellationMapper;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("!bootstrap")
 @Transactional(propagation=Propagation.MANDATORY)
 public class PaidCancellation {
+    private final DeviceGateway gateway;
     private final BookingMapper booking;
     private final BookingOrderMapper orders;
     private final CancellationMapper targets;
@@ -24,7 +26,9 @@ public class PaidCancellation {
     private final CardBenefitReturn benefits;
 
     public PaidCancellation(BookingMapper booking, BookingOrderMapper orders, CancellationMapper targets, PaymentService payments,
-                            CardBenefitReturn benefits) {
+                            CardBenefitReturn benefits,
+            DeviceGateway gateway) {
+        this.gateway = gateway;
         this.benefits=benefits;
         this.booking=booking;
         this.orders=orders;
@@ -46,8 +50,7 @@ public class PaidCancellation {
 
     public void observe(BookingOrder order) {
         refreshTargets(order,"ORDER_CANCELLATION");
-        targets.confirmMock(order.getId());
-        targets.recordMockFailure(order.getId());
+        gateway.syncRevocation(order.getId());
         if (waiting(order)) {
             targets.escalate(order.getId());
         } else {
@@ -56,14 +59,7 @@ public class PaidCancellation {
     }
 
     public void refreshTargets(BookingOrder order,String source) {
-        for (long credential : targets.affected(order)) {
-            targets.advance(credential);
-            targets.rebuild(credential);
-            targets.supersedeUnsent(credential);
-            if (targets.neverGranted(credential) == 0 && targets.enqueue(credential, order.getId(),source) != 1) {
-                throw new BusinessException(ErrorCode.STATE_CONFLICT);
-            }
-        }
+        gateway.revoke(order, source);
     }
 
     public void finish(BookingOrder order) {

@@ -22,6 +22,9 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 @InterceptorIgnore(tenantLine = "true")
 public interface VisitMapper extends BaseMapper<VisitSession> {
+    @Select("SELECT COALESCE((SELECT (rule_snapshot->>'exitGraceMinutes')::int FROM booking_order WHERE id=#{orderId}),0)")
+    int exitGrace(Long orderId);
+
 
     /** 锁内当前时间（DB UTC），统一账单预估/确认时间基准。 */
     @Select("SELECT LOCALTIMESTAMP(3)")
@@ -146,22 +149,40 @@ public interface VisitMapper extends BaseMapper<VisitSession> {
             + "AND status IN ('RESERVED','IN_USE') AND capacity_held=TRUE")
     int finishOrder(long id);
 
+    // 门禁只读取订单的部分列，按实际入场记录判断，不能依赖内存中的规则快照或续时后的末单。
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM visit_order vo JOIN booking_order o ON o.id=vo.order_id
+          WHERE vo.visit_id=#{visit} AND o.rule_snapshot->>'studioGate' IS NOT NULL)
+        """)
+    boolean isStudioVisit(long visit);
+
+    @Update("""
+        UPDATE device_operation op SET status='SUPERSEDED' FROM device d
+        WHERE op.device_id=d.id AND d.provider='MOCK' AND op.store_id=#{store}
+          AND op.status='PENDING' AND op.attempts=0 AND op.action='LIGHT_ON'
+          AND op.request_summary->>'source'='VISIT' AND op.request_summary->>'visitId'=CAST(#{visit} AS text)
+        """)
+    int supersedeStudioLightOn(long store, long visit);
+
     @Update("UPDATE store SET light_generation=light_generation+1 WHERE id=#{store}")
     int advanceLightGeneration(long store);
 
     @org.apache.ibatis.annotations.Insert("""
         INSERT INTO device_operation(merchant_id,store_id,device_id,operation_no,action,generation,business_key,next_attempt_at,request_summary)
-        SELECT s.merchant_id,s.id,d.id,gen_random_uuid()::text,#{action},s.light_generation,CONCAT(CAST(#{action} AS text),':',d.id,':',s.light_generation),
-          CASE WHEN #{action}='LIGHT_ON' THEN LOCALTIMESTAMP(3) ELSE LOCALTIMESTAMP(3)+INTERVAL '5 minutes' END,
+        SELECT s.merchant_id,s.id,d.id,gen_random_uuid()::text,#{action},s.light_generation,
+          CASE WHEN #{studio} THEN CONCAT('STUDIO_VISIT:',#{visit},':',d.id,':',CAST(#{action} AS text))
+               ELSE CONCAT(CAST(#{action} AS text),':',d.id,':',s.light_generation) END,
+          CASE WHEN #{action}='LIGHT_ON' THEN LOCALTIMESTAMP(3) ELSE LOCALTIMESTAMP(3)
+            + (s.quiet_seconds+s.light_off_delay_seconds)*INTERVAL '1 second' END,
           jsonb_build_object('source','VISIT','visitId',CAST(#{visit} AS TEXT),'provider',d.provider,'mockScenario',d.mock_scenario)
         FROM store s JOIN device d ON d.store_id=s.id AND d.status='ACTIVE' AND d.device_type='LIGHT'
-        WHERE s.id=#{store} AND s.light_mode='AUTO' AND (#{action}='LIGHT_ON' OR
-          (s.message_health='HEALTHY' AND s.last_message_observed_at>=s.last_human_alarm_at+INTERVAL '15 MINUTE'
-           AND s.last_human_alarm_at<=LOCALTIMESTAMP(3)-INTERVAL '15 MINUTE'
+        WHERE s.id=#{store} AND s.light_mode='AUTO' AND (NOT #{studio} OR d.provider='MOCK')
+          AND (#{action}='LIGHT_ON' OR
+          (s.message_health='HEALTHY' AND s.last_message_observed_at>=LOCALTIMESTAMP(3)-INTERVAL '7 seconds'
            AND EXISTS(SELECT 1 FROM device c WHERE c.store_id=s.id AND c.status='ACTIVE' AND c.device_type='CAMERA' AND c.online_status='ONLINE')
            AND NOT EXISTS(SELECT 1 FROM visit_session v WHERE v.store_id=s.id AND (v.status='IN_STORE' OR v.review_required=TRUE))))
         """)
-    int lightTargets(long store,long visit,String action);
+    int lightTargets(long store,long visit,String action,boolean studio);
 
     @Update("""
         UPDATE device_operation op SET status='SUPERSEDED' FROM store s
@@ -170,8 +191,49 @@ public interface VisitMapper extends BaseMapper<VisitSession> {
         """)
     int supersedeLightTargets(long store);
 
+    // The last activity must belong to this visit and the observation stream must be uninterrupted.
+    @Select("""
+        SELECT s.last_human_alarm_at FROM store s JOIN visit_session v ON v.store_id=s.id
+        JOIN visit_order vo ON vo.visit_id=v.id AND vo.order_id=v.last_order_id AND vo.voided_at IS NULL
+        JOIN booking_order o ON o.id=vo.order_id AND o.status='IN_USE' AND NOT o.review_required
+        JOIN review_task t ON t.visit_id=v.id AND t.business_key='VISIT_CHECK:'||v.id
+        WHERE v.id=#{id} AND v.status='IN_STORE' AND NOT v.review_required AND vo.used_to IS NULL
+          AND t.category='SUSPECTED_EXIT' AND t.status='OPEN' AND t.assignee_admin_id IS NULL
+          AND s.message_health='HEALTHY' AND s.last_message_observed_at>=LOCALTIMESTAMP(3)-INTERVAL '7 seconds'
+          AND s.observation_since<=s.last_human_alarm_at AND s.last_human_alarm_at>v.entry_at
+          AND s.last_human_alarm_at>=vo.used_from
+          AND s.last_human_alarm_at<=s.last_message_observed_at-make_interval(mins => s.inactivity_minutes)
+          AND EXISTS(SELECT 1 FROM device d WHERE d.store_id=s.id AND d.device_type='CAMERA'
+                AND d.status='ACTIVE' AND d.online_status='ONLINE')
+          AND NOT EXISTS(SELECT 1 FROM visit_session x WHERE x.store_id=s.id AND x.id<>v.id
+                AND (x.status='IN_STORE' OR x.exit_at>=s.last_human_alarm_at))
+          AND NOT EXISTS(SELECT 1 FROM visit_order x WHERE x.visit_id=v.id AND x.id<>vo.id AND x.voided_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM device_operation op WHERE op.store_id=s.id AND op.action='OPEN'
+                AND op.status IN ('PENDING','RUNNING','UNKNOWN'))
+        FOR UPDATE OF s,t SKIP LOCKED
+        """)
+    LocalDateTime inferredExit(long id);
+
+    @Update("""
+        UPDATE review_task SET evidence=evidence||jsonb_build_object('source','CAMERA','autoExit',true,
+            'lastActivity',CAST(#{exit} AS timestamp),'note','已按最后活动时间推断离场，请核对录像后确认账单'),
+            updated_at=LOCALTIMESTAMP(3)
+        WHERE visit_id=#{id} AND business_key='VISIT_CHECK:'||visit_id AND status='OPEN'
+        """)
+    int noteInferred(long id, LocalDateTime exit);
+
+    @Update("""
+        UPDATE visit_order vo SET used_to=GREATEST(vo.used_from,LEAST(#{exit},o.end_at))
+        FROM booking_order o WHERE vo.visit_id=#{id} AND o.id=vo.order_id AND vo.voided_at IS NULL
+          AND o.status='FINISHED' AND NOT EXISTS(
+            SELECT 1 FROM visit_session x WHERE x.user_id=vo.user_id AND x.id<>vo.visit_id
+            AND x.entry_at>=vo.used_from AND x.entry_at<#{exit})
+        """)
+    int correctInferredUse(long id, LocalDateTime exit);
+
     @Update("UPDATE visit_session SET status = 'LEFT', exit_at = #{exitAt}, exit_source = #{source}, "
-            + "review_required = #{reviewRequired} WHERE id = #{id} AND status = 'IN_STORE'")
+            + "review_required = #{reviewRequired} WHERE id = #{id} AND (status = 'IN_STORE' "
+            + "OR (exit_source='CAMERA_INFERRED' AND review_required AND #{source}='MERCHANT_REVIEW'))")
     int leave(@Param("id") long id, @Param("exitAt") LocalDateTime exitAt, @Param("source") String source,
               @Param("reviewRequired") boolean reviewRequired);
 

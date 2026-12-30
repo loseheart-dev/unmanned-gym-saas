@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.device.service.impl;
 
+import com.hiking.gymsaas.device.service.DeviceGateway;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
@@ -35,6 +36,7 @@ import org.springframework.stereotype.Service;
 // Receipt processing is shared. Only the separate development controller exposes manual injection.
 @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("${app.security.dev.enabled:false} or ${app.studio.protocol:false}")
 public class DevEventServiceImpl implements DevEventService {
+    private final DeviceGateway gateway;
     private final AccessMapper access;
     private final DeviceEventMapper events;
     private final DeviceOperationMapper operations;
@@ -46,7 +48,9 @@ public class DevEventServiceImpl implements DevEventService {
 
     public DevEventServiceImpl(AccessMapper access, DeviceEventMapper events, DeviceOperationMapper operations,
                                VisitService visits, IdempotencyService idempotency, ObjectMapper json,
-                               org.springframework.transaction.PlatformTransactionManager manager, com.hiking.gymsaas.booking.mapper.CancellationMapper targets) {
+                               org.springframework.transaction.PlatformTransactionManager manager, com.hiking.gymsaas.booking.mapper.CancellationMapper targets,
+            DeviceGateway gateway) {
+        this.gateway = gateway;
         this.targets=targets;
         this.access = access;
         this.events = events;
@@ -113,11 +117,10 @@ public class DevEventServiceImpl implements DevEventService {
     public void recoverEvents() {
         for (long id : events.ready()) consume(id);
         for (long id : events.readyLights()) transactions.executeWithoutResult(tx -> {
-            if (events.applyMockLight(id)==1) events.reviewLight(id);
+            gateway.deliverLight(id);
         });
         for (long order : targets.pendingVisitTargets()) transactions.executeWithoutResult(tx -> {
-            targets.confirmMock(order);
-            targets.recordMockFailure(order);
+            gateway.syncRevocation(order);
         });
     }
 
@@ -197,6 +200,18 @@ public class DevEventServiceImpl implements DevEventService {
     }
 
     private void process(DeviceEvent event, AccessRequests.DevEvent input, long storeId, LocalDateTime now) {
+        if ("ENTRY".equals(input.eventType())) {
+            long user = Ids.parse(input.userId()), order = Ids.parse(input.orderId());
+            // Serialize with cleanup before checking the event clock. A late PIN is still a
+            // valid receipt for the cleared test, but must never start or correct a visit.
+            access.lockCustomer(user);
+            if (access.clearedStudioOrder(order, user, event.getDeviceId())) {
+                event.setMatchedUserId(user);
+                event.setMatchedOrderId(order);
+                processed(event, now);
+                return;
+            }
+        }
         if (("ENTRY".equals(input.eventType()) || "EXIT".equals(input.eventType()))
                 && java.time.Duration.between(event.getOccurredAt(),event.getReceivedAt()).abs().compareTo(java.time.Duration.ofMinutes(2))>0) {
             unmatched(event,"事件时间需复核");
@@ -204,13 +219,19 @@ public class DevEventServiceImpl implements DevEventService {
         }
             switch (input.eventType()) {
                 case "OPEN_RESULT" -> {
-                    var operation = access.lockOperation(Ids.parse(input.operationId()));
+                    long id = Ids.parse(input.operationId());
+                    // Auto-entry and cleanup both lock the customer before changing the OPEN operation.
+                    var probe = access.operation(id);
+                    if (probe != null && probe.requestedAutoEntry() && "OPEN".equals(probe.getAction())
+                            && probe.getDeviceId().equals(event.getDeviceId())) access.lockCustomer(probe.getUserId());
+                    var operation = access.lockOperation(id);
                     if (operation == null || !operation.getDeviceId().equals(event.getDeviceId())
                             || !"OPEN".equals(operation.getAction())) {
                         unmatched(event, "OPEN_RESULT 与命令不匹配");
                         return;
                     }
-                    if (!input.result().equals(operation.getStatus())) {
+                    if (!input.result().equals(operation.getStatus()) &&
+                            !access.clearedStudioOrder(operation.getOrderId(), operation.getUserId(), event.getDeviceId())) {
                         var executed = event.getOccurredAt();
                         var accepted = operation.getAcceptedAt() == null ? operation.getCreatedAt() : operation.getAcceptedAt();
                         if (executed.isBefore(accepted) || executed.isAfter(now) || executed.isBefore(now.minusMinutes(2))

@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.booking.service.impl;
 
+import com.hiking.gymsaas.config.SchemaBootstrap;
 import com.hiking.gymsaas.booking.mapper.BookingMapper;
 import com.hiking.gymsaas.booking.mapper.BookingOrderMapper;
 import com.hiking.gymsaas.customer.mapper.MerchantCustomerMapper;
@@ -16,12 +17,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Profile("!bootstrap")
 @RequiredArgsConstructor
 public class AttendanceJob {
+    private final SchemaBootstrap schema;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final BookingMapper booking;
     private final BookingOrderMapper orders;
     private final PaidCancellation cancellation;
     private final MerchantCustomerMapper relations;
+    private final com.hiking.gymsaas.visit.service.VisitService visits;
 
     // Adjacent paid slots may already be covered by an ongoing visit before visit_order is finalized.
     private static final String UNUSED="""
@@ -32,6 +35,7 @@ public class AttendanceJob {
 
     @Scheduled(fixedDelayString="${booking.attendance.interval-ms:60000}",initialDelayString="${booking.attendance.delay-ms:60000}")
     public void run() {
+        if (!schema.isReady()) return;
         List<Long> candidates=db.queryForList("""
             SELECT o.id FROM booking_order o WHERE o.status IN ('RESERVED','NO_SHOW_PENDING')
               AND o.end_at<=LOCALTIMESTAMP(3) AND NOT o.review_required
@@ -39,6 +43,17 @@ public class AttendanceJob {
             """+UNUSED+" ORDER BY o.end_at,o.id LIMIT 100",Long.class);
         for (var id:candidates) tx.executeWithoutResult(t->check(id));
         reviews();
+        // A sensor has no identity. Only an unambiguous, continuously observed session may leave automatically.
+        var waiting=db.queryForList("""
+            SELECT v.id FROM visit_session v JOIN review_task t ON t.visit_id=v.id
+              JOIN store s ON s.id=v.store_id
+            WHERE v.status='IN_STORE' AND NOT v.review_required AND t.category='SUSPECTED_EXIT'
+              AND t.business_key='VISIT_CHECK:'||v.id AND t.status='OPEN'
+              AND s.message_health='HEALTHY' AND s.last_message_observed_at>=LOCALTIMESTAMP(3)-INTERVAL '7 seconds'
+              AND s.last_human_alarm_at<=s.last_message_observed_at-make_interval(mins => s.inactivity_minutes)
+            ORDER BY v.id
+            """,Long.class);
+        for (long visit:waiting) tx.executeWithoutResult(t->visits.inferDeparture(visit));
     }
 
     private void check(long id) {
@@ -62,7 +77,7 @@ public class AttendanceJob {
                   AND d.status='ACTIVE' AND d.provider='MOCK' AND d.online_status='ONLINE' AND d.created_at<=o.end_at)
               OR EXISTS(SELECT 1 FROM device_operation p WHERE p.order_id=o.id AND p.action='OPEN' AND p.status<>'SUPERSEDED')
               OR EXISTS(SELECT 1 FROM device_event e WHERE e.store_id=o.store_id
-                AND e.occurred_at BETWEEN o.start_at-INTERVAL '5 minutes' AND o.end_at+INTERVAL '5 minutes'
+                AND e.occurred_at BETWEEN mono_entry_start(o.start_at,o.rule_snapshot) AND o.end_at+INTERVAL '5 minutes'
                 AND (e.event_type='OFFLINE' OR (e.event_type IN ('ENTRY','OPEN_RESULT') AND
                   (e.matched_order_id=o.id OR e.processing_status<>'PROCESSED'))))
               OR EXISTS(SELECT 1 FROM review_task r WHERE r.order_id=o.id AND r.status<>'RESOLVED')
@@ -84,14 +99,15 @@ public class AttendanceJob {
         db.update("UPDATE booking_order SET status='NO_SHOW',capacity_held=false WHERE id=?",id);
         if (Boolean.TRUE.equals(order.getCapacityHeld())) booking.releaseCapacity(order.getSlotId(),merchant,order.getStoreId());
         cancellation.refreshTargets(order,"VISIT_FINISH");
+        int penalty = order.getRuleSnapshot()==null ? 10 : order.getRuleSnapshot().path("noShowPenalty").asInt(10);
         int created=db.update("""
             INSERT INTO credit_event(merchant_id,user_id,order_id,business_key,score_delta,reason,occurred_at)
-            VALUES(?,?,?,?,-10,'预约结束五分钟后仍无入场记录',LOCALTIMESTAMP(3)) ON CONFLICT DO NOTHING
-            """,merchant,user,id,"NO_SHOW:"+id);
+            VALUES(?,?,?,?,?,'预约结束五分钟后仍无入场记录',LOCALTIMESTAMP(3)) ON CONFLICT DO NOTHING
+            """,merchant,user,id,"NO_SHOW:"+id,-penalty);
         if (created==1) {
-            relations.addCredit(merchant,user,-10);
+            relations.addCredit(merchant,user,-penalty);
             long recent=relations.effectiveNoShowPenalties(merchant,user,now.minusDays(30));
-            var until=CustomerRules.restrictionAfterReversal(recent,now,customer.bookingRestrictedUntil());
+            var until=CustomerRules.restrictionAfterReversal(recent,now,customer.bookingRestrictedUntil(),CustomerRules.noShowLimit(order));
             if (until!=null) relations.applyRestriction(merchant,user,until);
         }
     }
@@ -104,14 +120,15 @@ public class AttendanceJob {
                     'observedAt',s.last_message_observed_at,'lastActivity',s.last_human_alarm_at,
                     'note',CASE WHEN quiet THEN '持续未检测到活动，请核对录像' ELSE '超时未离场，请联系顾客' END)
             FROM visit_session v JOIN store s ON s.id=v.store_id
+            LEFT JOIN booking_order o ON o.id=v.last_order_id
             CROSS JOIN LATERAL (SELECT s.message_health='HEALTHY'
                 AND s.last_message_observed_at>=LOCALTIMESTAMP(3)-INTERVAL '10 seconds'
                 AND s.last_human_alarm_at>=v.entry_at
-                AND s.last_human_alarm_at<=s.last_message_observed_at-INTERVAL '15 minutes'
-                AND s.observation_since<=s.last_message_observed_at-INTERVAL '15 minutes'
+                AND s.last_human_alarm_at<=s.last_message_observed_at-make_interval(mins => s.inactivity_minutes)
+                AND s.observation_since<=s.last_message_observed_at-make_interval(mins => s.inactivity_minutes)
                 AND EXISTS(SELECT 1 FROM device d WHERE d.store_id=v.store_id AND d.device_type='CAMERA'
                     AND d.status='ACTIVE' AND d.online_status='ONLINE') AS quiet) state
-            WHERE v.status='IN_STORE' AND (quiet OR v.authorized_end_at<LOCALTIMESTAMP(3)-INTERVAL '30 minutes')
+            WHERE v.status='IN_STORE' AND (quiet OR mono_exit_deadline(v.authorized_end_at,o.rule_snapshot)<LOCALTIMESTAMP(3)-INTERVAL '30 minutes')
             ON CONFLICT DO NOTHING
             """);
     }

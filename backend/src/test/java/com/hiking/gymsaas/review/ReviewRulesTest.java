@@ -32,6 +32,15 @@ class ReviewRulesTest {
     }
 
     @Test
+    void evidenceTimesIdentifyUtcAndKeepExplicitOffsets() {
+        var evidence = new ObjectMapper().createObjectNode();
+        evidence.put("observedAt", "2026-12-29T07:36:45.48");
+        assertEquals("observedAt=2026-12-29T07:36:45.48Z", ReviewRules.summarizeEvidence(evidence, 128));
+        evidence.put("observedAt", "2026-12-29T15:36:45+08:00");
+        assertEquals("observedAt=2026-12-29T15:36:45+08:00", ReviewRules.summarizeEvidence(evidence, 128));
+    }
+
+    @Test
     void evidenceSummaryKeepsOnlyWhitelistedKeys() throws Exception {
         var evidence = new ObjectMapper().readTree(
                 "{\"timeReliability\":\"RELIABLE\",\"note\":\"录像核对\",\"rawPayload\":\"secret\",\"battery\":9}");

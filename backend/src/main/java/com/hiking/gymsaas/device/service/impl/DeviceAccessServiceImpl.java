@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import com.hiking.gymsaas.device.service.DeviceGateway;
-import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -40,7 +39,7 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class DeviceAccessServiceImpl implements DeviceAccessService {
-    private final Optional<DeviceGateway> gateway;
+    private final DeviceGateway gateway;
     private final AccessMapper mapper;
     private final DeviceOperationMapper operations;
     private final IdempotencyService idempotency;
@@ -49,7 +48,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
 
     public DeviceAccessServiceImpl(AccessMapper mapper, DeviceOperationMapper operations,
                                    IdempotencyService idempotency, ObjectMapper json,
-                                   com.hiking.gymsaas.visit.service.VisitService visits, Optional<DeviceGateway> gateway) {
+                                   com.hiking.gymsaas.visit.service.VisitService visits, DeviceGateway gateway) {
         this.gateway = gateway;
         this.visits = visits;
         this.mapper = mapper;
@@ -75,7 +74,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
         if (supported && "ONLINE".equals(device.getOnlineStatus())) {
             for (var order : mapper.activePaidOrders(user, store.getId())) {
                 if ("RESERVED".equals(order.getStatus()) && store.getMerchantId().equals(order.getMerchantId())
-                        && DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())
+                        && DeviceRules.openWindow(now, order)
                         && admissionAllowed(order, store, merchant)
                         && mapper.entryRestriction(user,store.getId(),order.getId(),store.getCapacity())==null
                         && mapper.activeGrant(store.getId(),user,order.getId(),device.getId(),now) != null) {
@@ -146,7 +145,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                     boolean admissionAllowed = admissionAllowed(order, store, merchant);
                     var grant = mapper.activeGrant(order.getStoreId(),userId,id,device.getId(),now);
                     if (!"RESERVED".equals(order.getStatus()) || !admissionAllowed
-                            || !DeviceRules.openWindow(now, order.getStartAt(), order.getEndAt())
+                            || !DeviceRules.openWindow(now, order)
                             || grant == null) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -191,7 +190,10 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                         if (raced == null) throw new BusinessException(ErrorCode.STATE_CONFLICT);
                         return new IdempotencyService.Outcome<>(202, view(raced, order, device, store, now));
                     }
-                    applyMockScenario(operation, device, now);
+                    if (gateway.open(device, operation, now) && operation.requestedAutoEntry()
+                            && !visits.consumeOpenReceipt(operation.getId(), null)) {
+                        throw new BusinessException(ErrorCode.STATE_CONFLICT);
+                    }
                     var reloaded = mapper.operation(operation.getId());
                     return new IdempotencyService.Outcome<>(202, view(reloaded, order, device, store, now));
                 });
@@ -268,38 +270,18 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                 // A waiting or not-yet-open entrance takes precedence over a different, revoked lock.
                 var reasons=grants.stream().map(AccessMapper.Grant::reason).toList();
                 if (reasons.contains("OUTSIDE_ACCESS_WINDOW") || (reasons.contains("ACCESS_PENDING")
-                        && !DeviceRules.openWindow(now,order.getStartAt(),order.getEndAt()))) reason="OUTSIDE_ACCESS_WINDOW";
+                        && !DeviceRules.openWindow(now, order))) reason="OUTSIDE_ACCESS_WINDOW";
                 else if (reasons.contains("ACCESS_PENDING")) reason="ACCESS_PENDING";
                 else reason=grants.getFirst().reason();
             }
         }
         if (reason==null) reason=mapper.entryRestriction(userId,order.getStoreId(),id,store.getCapacity());
         return new AccessViews.OrderAccess(order.getId().toString(), at(authorizedEnd), credentials,
-                reason==null, reason, reason==null && gateway.orElse(null) instanceof StudioGateway studio
-                        && studio.hasPassword(id,userId), at(order.getStartAt().minusMinutes(DeviceRules.EARLY_OPEN_MINUTES)),
+                reason==null, reason, reason==null && gateway.hasPassword(id, userId), at(DeviceRules.accessStart(order)),
                 store==null ? null : store.getServicePhone(), "ADMISSION_PAUSED".equals(reason) ? store.getPauseReason() : null);
     }
 
     // ---------- 内部 ----------
-
-    private void applyMockScenario(DeviceOperation operation, Device device, LocalDateTime now) {
-        if (!"MOCK".equals(device.getProvider())) return;
-        if (gateway.isPresent()) {
-            gateway.get().open(device.getId(), operation.getId());
-            return;
-        }
-        switch (device.getMockScenario() == null ? "SUCCESS" : device.getMockScenario()) {
-            case "SUCCESS" -> {
-                if (operations.markSucceeded(operation.getId(), now, now, "{\"mock\":\"SUCCESS\"}") != 1)
-                    throw new IllegalStateException("Missing Mock OPEN operation");
-                if (operation.requestedAutoEntry() && !visits.consumeOpenReceipt(operation.getId(), null))
-                    throw new BusinessException(ErrorCode.STATE_CONFLICT);
-            }
-            case "FAILURE" -> operations.markFailed(operation.getId(), now, "MOCK_FAILURE", "模拟设备执行失败",
-                    "{\"mock\":\"FAILURE\"}");
-            default -> { /* EXECUTED_TIMEOUT/DELAYED_EVENT/OFFLINE_RECOVERY 保留 PENDING，等 Mock 事件注入 */ }
-        }
-    }
 
     private boolean admissionAllowed(BookingOrder order, Store store, Merchant merchant) {
         return store != null && "OPEN".equals(store.getStatus())
@@ -315,8 +297,7 @@ public class DeviceAccessServiceImpl implements DeviceAccessService {
                 && admissionAllowed(order, store, mapper.merchant(order.getMerchantId()));
         boolean canConfirm = !operation.requestedAutoEntry() && operation.getEntryVisitGuard()==null && order != null && device!=null
                 && mapper.validReceipt(operation,now)
-                && DeviceRules.canConfirmEntry(operation.getStatus(), order.getStatus(), operation.getExecutedAt(),
-                        order.getStartAt(), order.getEndAt(), admissionAllowed, now);
+                && DeviceRules.canConfirmEntry(operation.getStatus(), order, operation.getExecutedAt(), admissionAllowed, now);
         boolean retryAllowed = order != null
                 && DeviceRules.retryAllowed(operation.getStatus(), order.getEndAt(), now);
         Long visitId = operation.getEntryVisitGuard();

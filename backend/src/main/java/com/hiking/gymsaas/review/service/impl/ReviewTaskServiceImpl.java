@@ -109,6 +109,7 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                 ReviewViews.DepartureResult.class, () -> {
                     var task = lockForAction(taskId);
                     long visitId = Ids.parse(input.visitId());
+                    if ("RESOLVED".equals(task.getStatus())) throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     if (task.getVisitId() == null || task.getVisitId() != visitId) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
@@ -149,7 +150,8 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                     }
                     LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
                     LocalDateTime entryAt = utc(input.confirmedEntryAt());
-                    if (!ReviewRules.withinOriginalWindow(entryAt, order.getStartAt(), order.getEndAt(), now)) {
+                    if (!ReviewRules.validPastTime(entryAt, now)
+                            || !com.hiking.gymsaas.device.service.DeviceRules.openWindow(entryAt, order)) {
                         throw new BusinessException(ErrorCode.STATE_CONFLICT);
                     }
                     LocalDateTime exitAt = input.confirmedExitAt() == null || input.confirmedExitAt().isBlank()
@@ -294,6 +296,13 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
     }
 
     private ReviewViews.Task view(ReviewTaskEntity task) {
+        var evidence = task.getEvidence();
+        java.time.OffsetDateTime suggested = null;
+        if ("SUSPECTED_EXIT".equals(task.getCategory()) && evidence!=null && evidence.hasNonNull("lastActivity")
+                && "CAMERA".equals(evidence.path("source").asText()) && !evidence.has("lastReviewAction")) {
+            try { suggested = at(LocalDateTime.parse(evidence.get("lastActivity").asText())); }
+            catch (java.time.format.DateTimeParseException ignored) { /* Historic vendor formats are not suggestions. */ }
+        }
         return new ReviewViews.Task(task.getId().toString(), task.getCategory(),
                 task.getStoreId() == null ? null : task.getStoreId().toString(),
                 task.getOrderId() == null ? null : task.getOrderId().toString(),
@@ -305,7 +314,8 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                 task.getResolution(),
                 task.getResolvedBy() == null ? null : task.getResolvedBy().toString(),
                 at(task.getResolvedAt()), ReviewRules.summarizeEvidence(task.getEvidence(), 300),
-                at(task.getUpdatedAt()), snapshotId(task.getEvidence()), task.getAssigneeAdminId());
+                at(task.getUpdatedAt()), snapshotId(task.getEvidence()), task.getAssigneeAdminId(),
+                task.getVisitId()==null ? null : tasks.settlementVersion(task.getVisitId()), suggested);
     }
 
     private java.time.OffsetDateTime at(LocalDateTime utc) {

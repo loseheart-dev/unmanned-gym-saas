@@ -1,5 +1,6 @@
 package com.hiking.gymsaas.facility.service.impl;
 
+import com.hiking.gymsaas.device.service.DeviceGateway;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hiking.gymsaas.common.exception.BusinessException;
 import com.hiking.gymsaas.common.exception.ErrorCode;
@@ -31,13 +32,16 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("!bootstrap")
 public class FacilityServiceImpl implements FacilityService {
+    private final DeviceGateway gateway;
     private final FacilityMapper facilities;
     private final DeviceOperationMapper operations;
     private final IdempotencyService idempotency;
     private final ObjectMapper json;
 
     public FacilityServiceImpl(FacilityMapper facilities, DeviceOperationMapper operations,
-                               IdempotencyService idempotency, ObjectMapper json) {
+                               IdempotencyService idempotency, ObjectMapper json,
+            DeviceGateway gateway) {
+        this.gateway = gateway;
         this.facilities = facilities;
         this.operations = operations;
         this.idempotency = idempotency;
@@ -134,7 +138,7 @@ public class FacilityServiceImpl implements FacilityService {
                     "provider", device.getProvider(), "mockScenario", device.getMockScenario(),
                     "reason", input.reason())));
             operations.insert(operation);
-            applyMockScenario(operation, device, now);
+            gateway.switchLight(device, operation, now);
             return new IdempotencyService.Outcome<>(202,
                     operationSnapshot(operations.selectById(operation.getId()), device.getProvider()));
                 });
@@ -151,17 +155,6 @@ public class FacilityServiceImpl implements FacilityService {
     }
 
     // ---------- 内部 ----------
-
-    private void applyMockScenario(DeviceOperation operation, Device device, LocalDateTime now) {
-        if (!"MOCK".equals(device.getProvider())) return;
-        String status = FacilityRules.mockStatus(device.getMockScenario());
-        if ("SUCCEEDED".equals(status)) {
-            operations.markSucceeded(operation.getId(), now, now, "{\"mock\":\"SUCCESS\"}");
-        } else if ("FAILED".equals(status)) {
-            operations.markFailed(operation.getId(), now, "MOCK_FAILURE", "模拟设备执行失败",
-                    "{\"mock\":\"FAILURE\"}");
-        }
-    }
 
     private Store loadStore(long id) {
         long merchantId = CurrentIdentity.merchantId();

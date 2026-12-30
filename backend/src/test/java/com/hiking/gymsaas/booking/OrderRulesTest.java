@@ -46,9 +46,9 @@ class OrderRulesTest {
         store.setOvertimePriceCent(100L);
         store.setOvertimeCapCent(3000L);
         Map<String, Object> snapshot = OrderRules.ruleSnapshot(store, "演示商家");
-        assertEquals("v1.0", snapshot.get("version"));
+        assertEquals("v1.1", snapshot.get("version"));
         assertEquals(60, snapshot.get("slotMinutes"));
-        assertEquals(0, snapshot.get("entryGraceMinutes"));
+        assertEquals(5, snapshot.get("entryGraceMinutes"));
         assertEquals(0, snapshot.get("exitGraceMinutes"));
         assertEquals(100L, snapshot.get("overtimePriceCent"));
         assertEquals(3000L, snapshot.get("overtimeCapCent"));

@@ -349,7 +349,7 @@ public class SettlementServiceImpl implements SettlementService {
         String status = settlement.getStatus();
         if (estimate) {
             // 在场：实时预估，不最终扣款
-            var live = SettlementRules.liveEstimate(visit.getAuthorizedEndAt(), now, price, cap);
+            var live = SettlementRules.liveEstimate(VisitRules.billingEnd(visit.getAuthorizedEndAt(), rule), now, price, cap);
             minutes = live.minutes();
             amount = live.amountCent();
             status = "NOT_READY";
@@ -382,7 +382,7 @@ public class SettlementServiceImpl implements SettlementService {
         String pricing = modes.size()>1 ? "MIXED" : modes.stream().findFirst().orElse("FIXED_SLOT");
         return new VisitViews.Settlement(settlement.getId().toString(), visit.getId().toString(), version,
                 status, estimate, at(visit.getEntryAt()), at(visit.getExitAt()), at(visit.getAuthorizedEndAt()),
-                minutes, price, cap, amount, adjustment, totalDue, paid, remaining, SettlementRules.refundDue(totalDue, paid), basePaid,
+                rule == null ? 0 : rule.path("exitGraceMinutes").asInt(0), minutes, price, cap, amount, adjustment, totalDue, paid, remaining, SettlementRules.refundDue(totalDue, paid), basePaid,
                 Boolean.TRUE.equals(visit.getReviewRequired()),estimate ? pricing : snapshot.path("basePricingMode").asText("FIXED_SLOT"),
                 estimate ? at(now) : snapshot.hasNonNull("baseQuoteAt") ? OffsetDateTime.parse(snapshot.get("baseQuoteAt").asText()) : at(visit.getExitAt()),
                 charges.stream().mapToLong(VisitViews.BaseCharge::billedMinutes).sum(),
