@@ -13,23 +13,18 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @Profile("!bootstrap")
 @RequiredArgsConstructor
-@RequestMapping("/app")
+@RequestMapping("/app/orders/{orderId}/reminders")
 public class BookingReminderController {
     private final BookingReminderService reminders;
 
     public record Subscription(@NotEmpty @Size(max=2) List<@NotBlank @Size(max=128) String> accepted) {}
 
-    @GetMapping("/reminders")
-    public ApiResponse<BookingReminderService.Setup> setup() {
-        return ApiResponse.ok(reminders.setup(CurrentIdentity.customer().id()));
-    }
-
-    @GetMapping("/orders/{orderId}/reminders")
+    @GetMapping
     public ApiResponse<?> options(@PathVariable long orderId) {
         return ApiResponse.ok(reminders.options(CurrentIdentity.customer().id(),orderId,List.of()));
     }
 
-    @PostMapping("/orders/{orderId}/reminders")
+    @PostMapping
     public ApiResponse<?> subscribe(@PathVariable long orderId,@Valid @RequestBody Subscription input) {
         return ApiResponse.ok(reminders.options(CurrentIdentity.customer().id(),orderId,input.accepted()));
     }

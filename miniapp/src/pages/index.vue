@@ -17,9 +17,7 @@ import ProfileEditor from '../components/ProfileEditor.vue'
 import MemberPass from '../components/MemberPass.vue'
 import MemberLink from '../components/MemberLink.vue'
 // #ifdef MP-WEIXIN
-import ReminderSettings from '../components/ReminderSettings.vue'
-import CalendarReminder from '../components/CalendarReminder.vue'
-import {phoneReminders} from '../phoneReminders'
+import BookingReminders from '../components/BookingReminders.vue'
 import {reminderTarget} from '../reminders.mjs'
 // #endif
 import {cardState} from '../member.mjs'
@@ -40,7 +38,7 @@ import { dateKey,stamp,hm,money,clock } from '../time.mjs'
 
 const tabIcons={today:'CalendarCheck',venues:'MapPin',cards:'Wallet',me:'UserRound'}
 const tabs={today:'今天',venues:'场馆',cards:'卡包',me:'我的'}
-const titles={reminders:'消息提醒',reservation:'预约详情',venue:'选时段',confirm:'确认预约',paid:'预约成功',cancel:'取消预约',door:'到场开门',session:'计时中',bill:'账单详情',shop:'购买会员卡',archive:'历史卡片',eligible:'适用门店',support:'帮助与反馈',bills:'训练记录',profile:'资料与隐私',orders:'我的预约',card:'会员卡详情',ledger:'流水明细'}
+const titles={reservation:'预约详情',venue:'选时段',confirm:'确认预约',paid:'预约成功',cancel:'取消预约',door:'到场开门',session:'计时中',bill:'账单详情',shop:'购买会员卡',archive:'历史卡片',eligible:'适用门店',support:'帮助与反馈',bills:'训练记录',profile:'资料与隐私',orders:'我的预约',card:'会员卡详情',ledger:'流水明细'}
 const labels={EMPTY:'已用完',UPCOMING:'未生效',PROCESSING:'处理中',PENDING_PAYMENT:'待支付',RESERVED:'已预约',IN_USE:'使用中',FINISHED:'已完成',CANCEL_PENDING:'取消中',CANCELLED:'已取消',NO_SHOW:'爽约',NO_SHOW_PENDING:'待核实',ACTIVE:'生效中',FROZEN:'已冻结',REFUNDED:'已退款',EXPIRED:'已过期',IN_STORE:'在场',LEFT:'已离场',SETTLED:'已结清',NOT_READY:'待结算',PENDING:'处理中',SUCCEEDED:'已成功',FAILED:'失败',PAYMENT_DUE:'待补缴',REFUND_PENDING:'退款中'}
 const label=s=>labels[s]||(/^[A-Z][A-Z_]+$/.test(s)?'状态待确认':s)
 const reads=sharedReads(api)
@@ -544,11 +542,7 @@ async function loadConfirmation(version){
   const retry=recheck&&(pending?api('/orders/'+pending):selectionItems(venue,dates))
   const mockOnly=privateRenewal(slot.value,order.value)
   const [passes,balance,latest]=await Promise.all([
-    mockOnly?[]:all('/member-cards'),mockOnly?{}:reads.get('/wallet'),retry,
-    // #ifdef MP-WEIXIN
-    phoneReminders.load(),
-    // #endif
-  ])
+    mockOnly?[]:all('/member-cards'),mockOnly?{}:reads.get('/wallet'),retry])
   if(version!==screen)return
   cards.value=passes
   wallet.value=balance
@@ -1015,18 +1009,6 @@ function resumePayment(pending){
       slot:{startAt:o.startAt,endAt:o.endAt,priceCent:o.baseAmountCent},details:o.ruleSnapshot})
   })
 }
-// #ifdef MP-WEIXIN
-function registerReminders(auth,bookings,chosen){
-  if(auth!==token()||!chosen.length)return
-  // 提醒登记与支付分开，提醒失败不能触发第二次支付。
-  phoneReminders.bind(bookings,chosen).then(count=>{
-    if(count!==chosen.length&&auth===token())notice('部分微信提醒未生效')
-  }).catch(()=>{if(auth===token())notice('预约已成功，微信提醒未保存')})
-}
-function hasCalendar(kind,id){
-  return phoneReminders.recorded(kind,id)?.saved
-}
-// #endif
 function pay(){
   if(busy.value||error.value||!visible||disposed||!confirmLoaded)return
   run(async()=>{
@@ -1035,11 +1017,6 @@ function pay(){
     const selected=paymentChoices.value.find(c=>c.id===method)
     if(!selected||selected.disabled)throw Error('请重新选择支付方式')
     const expected=order.value.id?order.value.baseAmountCent:slot.value.priceCent
-    // #ifdef MP-WEIXIN
-    const auth=token()
-    const authorized=await phoneReminders.authorize(slot.value,renew)
-    if(!visible||disposed||!auth||auth!==token())return
-    // #endif
     if(renew){
       const latest=await api('/visits/'+visit.value.id)
       if(disposed||!visible)return
@@ -1054,9 +1031,6 @@ function pay(){
       if(slot.value.slotIds?.length>1){
         const result=await api('/orders/batch',{slotIds:slot.value.slotIds,...data,
           channel:selected.cardType?'CARD':method,expectedAmountCent:selected.cardType?0:expected})
-        // #ifdef MP-WEIXIN
-        registerReminders(auth,result.items.map(item=>item.order),authorized)
-        // #endif
         batchSize.value=result.items.length
         order.value={...result.items[0].order,endAt:result.items[result.items.length-1].order.endAt,
           baseAmountCent:result.items.reduce((sum,item)=>sum+item.order.baseAmountCent,0)}
@@ -1080,9 +1054,6 @@ function pay(){
     if(!canPay(slot.value,o,Date.now()))throw Error('已过支付时间，请核对预约详情')
     const r=await api('/orders/'+o.id+(selected.cardType?'/benefit-confirmation':'/mock-payment'),selected.cardType?{}:{channel:method})
     order.value=r.order
-    // #ifdef MP-WEIXIN
-    registerReminders(auth,[r.order],authorized)
-    // #endif
     if(renew){
       onBooked?.(slot.value.endAt)
       whenVisible(back)
@@ -1323,11 +1294,7 @@ async function confirmVisit(title,content,confirmText,submit){
 }
 function finish(){
   if(!finishable.value)return
-  let message='请确认已经离场。结束后不能凭当前时段再次进入，其他未开始的预约仍然有效。'
-  // #ifdef MP-WEIXIN
-  if(hasCalendar('END',visit.value.id))message+='请在手机日历中删除结束提醒。'
-  // #endif
-  return confirmVisit('确认结束训练？',message,'确认结束',async current=>{
+  return confirmVisit('确认结束训练？','请确认已经离场。结束后不能凭当前时段再次进入，其他未开始的预约仍然有效。','确认结束',async current=>{
     if(!finishable.value)return
     // 从确认起锁定本次离场。响应丢失或异常时，须先重新读取本人训练状态。
     visitReady.value=false
@@ -1394,9 +1361,6 @@ function cardAction(action){
   <view v-if="skeleton&&busy" class="skeleton" aria-label="正在加载">
     <view class="ghost cover"/><view class="ghost short"/><view class="ghost"/><view class="ghost action"/>
   </view>
-  <!-- #ifdef MP-WEIXIN -->
-  <ReminderSettings v-if="page==='reminders'" @expired="expired"/>
-  <!-- #endif -->
   <template v-if="page==='login'">
     <view class="login-brand"><view class="mark large"/><view class="logo">MONO</view></view>
     <view class="login-actions">
@@ -1527,6 +1491,9 @@ function cardAction(action){
     <view v-if="order.orderNo" class="row fold" role="button" :aria-expanded="numberOpen" @tap="numberOpen=!numberOpen">预约编号<view :class="{expanded:numberOpen}"><MonoIcon name="ChevronRight" tone="arrow" :size="17"/></view></view>
     <view v-if="numberOpen" class="row"><text selectable class="grow">{{order.orderNo}}</text><view class="navigate" role="button" @tap="copyOrder">复制</view></view>
     <view class="visit-links">
+      <!-- #ifdef MP-WEIXIN -->
+      <BookingReminders v-if="order.id&&(order.status==='RESERVED'||order.status==='IN_USE')" :order-id="order.id" @expired="expired"/>
+      <!-- #endif -->
       <MemberLink icon="MessageCircle" title="反馈问题" @select="support('FAULT',{orderId:order.id,storeId:order.storeId})"/>
       <view v-if="mayCancel(order)" role="button" class="row" @tap="go('cancel',order)">取消预约<MonoIcon name="ChevronRight" tone="arrow" :size="17"/></view>
     </view>
@@ -1549,9 +1516,6 @@ function cardAction(action){
     <view class="rule"/>
     <template v-if="page==='cancel'">
       <view class="sub">{{order.status==='PENDING_PAYMENT'?'未付款，取消后释放名额。':mayCancel(order)?'取消后将收回通行权限，再退款或返还卡权益。':'已过自助取消时间，如遇故障请联系门店。'}}</view>
-      <!-- #ifdef MP-WEIXIN -->
-      <view v-if="hasCalendar('ENTRY',order.id)" class="sub">取消后请在手机日历中删除入场提醒。</view>
-      <!-- #endif -->
       <input v-model="reason" maxlength="200" placeholder="取消原因（默认个人行程调整）"/>
       <button class="line" :disabled="busy||!!error||!mayCancel(order)" @tap="cancel">确认取消预约</button>
       <button @tap="back()">保留预约</button>
@@ -1564,7 +1528,7 @@ function cardAction(action){
       <button v-if="access.failed" @tap="retryAccess">重新加载</button>
       <view class="sub">通行截止 {{stamp(access.authorizedEndAt)}}</view>
       <!-- #ifdef MP-WEIXIN -->
-      <CalendarReminder v-if="order.id&&order.status==='RESERVED'" kind="ENTRY" :record="order"/>
+      <BookingReminders v-if="order.id&&(order.status==='RESERVED'||order.status==='IN_USE')" :order-id="order.id" @expired="expired"/>
       <!-- #endif -->
       <button v-if="entry.allowed" @tap="go('door',order)">到店入场</button>
       <button v-else @tap="go('orders')">我的预约</button>
@@ -1618,9 +1582,6 @@ function cardAction(action){
         <view class="flex muted"><text>{{hm(visit.entryAt)}} 入场</text><text>{{relativeTime(visit.entryAt,visit.authorizedEndAt)}} 结束</text></view>
         <view v-if="training.hint" class="warning">{{training.hint}}</view>
       </view>
-      <!-- #ifdef MP-WEIXIN -->
-      <CalendarReminder v-if="visitReady&&visit.status==='IN_STORE'" kind="END" :record="visit" :place="visitStoreName"/>
-      <!-- #endif -->
       <view class="extend flex" v-if="renewal.slot" :class="{'renew-soon':training.urgent}">
         <view class="grow"><view class="renew-title">续至{{relativeTime(visit.entryAt,renewal.slot.endAt)}}</view><view class="muted">下一时段 · {{money(renewal.slot.priceCent)}}</view></view>
         <button class="small" :disabled="busy||!!error" @tap="confirmSlot(renewal.slot)">续时</button>
@@ -1768,9 +1729,6 @@ function cardAction(action){
       <MemberLink icon="ReceiptText" title="消费账单" @select="detail('history')"/>
       <view class="divider">
         <MemberLink icon="ShieldCheck" title="商家与信用" @select="detail('relations')"/>
-        <!-- #ifdef MP-WEIXIN -->
-        <MemberLink v-if="!localMember" icon="Clock3" title="消息提醒" @select="go('reminders')"/>
-        <!-- #endif -->
         <MemberLink icon="Settings" title="资料与隐私" @select="go('profile')"/>
         <MemberLink icon="CircleHelp" title="帮助与反馈" @select="support('cases')"/>
         <MemberLink v-if="current" icon="MessageCircle" title="现场求助" @select="support('SOS',{storeId:current.storeId})"/>

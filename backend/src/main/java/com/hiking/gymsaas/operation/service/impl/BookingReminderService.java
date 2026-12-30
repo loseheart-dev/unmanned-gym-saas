@@ -23,21 +23,6 @@ public class BookingReminderService {
     private final AtomicBoolean running=new AtomicBoolean();
 
     public record Options(Map<String,String> templates,List<String> subscribed) {}
-    public record Setup(String customerId, Map<String,String> templates) {}
-
-    // 用户点击确认预约时要同步调起微信授权，此时订单可能尚未创建。
-    public Setup setup(long user) {
-        var ids=new LinkedHashMap<String,String>();
-        if (client.enabled() && Boolean.TRUE.equals(db.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM customer_user WHERE id=? AND wx_app_id=? AND status='ACTIVE')
-                """,Boolean.class,user,client.appId))) {
-            for (var kind : List.of("ENTRY","END")) {
-                String id=client.templateId(kind);
-                if (id!=null) ids.put(kind,id);
-            }
-        }
-        return new Setup(Long.toString(user),ids);
-    }
 
     @Transactional
     public Options options(long user, long order, List<String> accepted) {
