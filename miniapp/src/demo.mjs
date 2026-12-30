@@ -1,9 +1,10 @@
 import { demoHistory } from './history.mjs'
 import { dateKey } from './time.mjs'
 import { venues } from './venues.mjs'
+let phoneChallenge
 const stores = venues.map(({name,address},i)=>({
   id:String(i+1),name,address,
-  merchantId:'1',merchantName:'MONO',slotPriceCent:1500+i*300,estimatedOccupancy:6-i
+  merchantId:'1',merchantName:'MONO',slotPriceCent:1500+i*300,estimatedOccupancy:6-i,capacity:20,availableCapacity:14+i
 }))
 const product = {status:'ON_SALE',id:'1',name:'十次训练卡',merchantId:'1',priceCent:12000,cardType:'COUNT_CARD',validDays:180,totalCount:10}
 const storeKey='mono-fixture-v1'
@@ -70,8 +71,18 @@ export function simulate(path,body={},method='GET') {
   if(area==='merchant-relations') return list([relation])
   if(area==='me'&&num==='billing-history') return list(demoHistory(db,param('month')))
   if(area==='me'&&num==='phone-binding'){
+    if(act==='challenge'){
+      const code=String(Math.floor(Math.random()*1000000)).padStart(6,'0')
+      const challengeId=crypto.randomUUID()
+      phoneChallenge={challengeId,code,phone:body.phone,until:Date.now()+300000}
+      return commit({challengeId,code,expiresIn:300})
+    }
+    const sent=phoneChallenge
+    if(method==='POST'&&(!sent||sent.until<=Date.now()||body.phoneCode!==sent.code||
+      body.phone!==sent.phone||body.challengeId!==sent.challengeId))fail('验证码错误或已失效')
+    phoneChallenge=undefined
     db.me.phoneVerified=method==='POST'
-    db.me.phoneMasked=db.me.phoneVerified?'138****0000':null
+    db.me.phoneMasked=db.me.phoneVerified?body.phone.slice(0,3)+'****'+body.phone.slice(-4):null
     return commit(db.me)
   }
   if(area==='merchants'&&act==='relationship') return relation

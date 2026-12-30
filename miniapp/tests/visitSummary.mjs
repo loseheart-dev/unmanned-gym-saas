@@ -75,3 +75,15 @@ test('费用须匹配当前训练和估算阶段，未知金额不能补缴',()=
   assert.equal(canPaySettlement(bill,{...visit,reviewRequired:true}),false)
   assert.equal(canPaySettlement({...bill,status:'REVIEW_REQUIRED'},visit),false)
 })
+
+test('同步训练只跟随同一人在同一门店的本次记录，迟到的响应不能恢复计时',async()=>{
+  const {visitChange}=await import('../src/visitSummary.mjs')
+  const v={id:'26',storeId:'2',userId:'19',status:'IN_STORE',entryAt:'2026-12-29T06:04:00Z',authorizedEndAt:'2026-12-29T07:00:00Z'}
+  const exited={...v,status:'LEFT',reviewRequired:true,exitAt:'2026-12-29T06:40:00Z'}
+  assert.equal(visitChange(v,v),'')
+  assert.equal(visitChange(v,{...v,authorizedEndAt:'2026-12-29T08:00:00Z'}),'extended')
+  assert.equal(visitChange(v,exited),'ended')
+  assert.equal(visitChange(exited,{...exited,reviewRequired:false}),'reviewed')
+  for(const key of ['userId','storeId','id'])assert.equal(visitChange(v,{...exited,[key]:'99'}),'')
+  assert.equal(visitChange(exited,v),'')
+})

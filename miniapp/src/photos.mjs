@@ -3,8 +3,11 @@ const cardio='/static/store-daxuecheng-3.jpg'
 const studio='/static/store-daxuecheng.jpg'
 const river='/static/store-jiangnan.jpg'
 
-// 只给本机联调样本配示意图，不能按自增 ID 给其他门店分配照片。
+// 本地和云端样本的编号不同，须同时匹配编号和名称。
 const samples={
+  '1:湖畔店':[studio,weights,cardio],
+  '2:大学城店':[cardio,weights,studio],
+  '3:江南店':[river,cardio,weights],
   '1:MONO · 湖畔店':[studio,weights,cardio],
   '2:MONO · 江南店':[river,cardio,weights],
   '3:MONO · 大学城店':[cardio,weights,studio]

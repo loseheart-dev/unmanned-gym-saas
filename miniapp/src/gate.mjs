@@ -24,9 +24,11 @@ const reasons={
 }
 
 export function entryStart(order,access){
-  const earliest=Date.parse(order.startAt)-300000
   const provided=Date.parse(access?.accessStartsAt)
-  return Number.isFinite(provided)?Math.max(earliest,provided):earliest
+  if(Number.isFinite(provided))return provided
+  const rule=order.ruleSnapshot
+  const grace=rule?.version==='v1.0'?5:(rule?.entryGraceMinutes??5)
+  return Date.parse(order.startAt)-grace*60000
 }
 
 export function gateState(order,access,now){

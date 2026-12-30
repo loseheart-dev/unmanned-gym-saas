@@ -73,9 +73,11 @@ export function distance(origin,point){
 }
 
 export function presentation(home,now){
-  const {visit,due,booking,access,detail,schedule}=home
+  const {visit,due,booking,access,detail,schedule,recentExit}=home
+  if(recentExit)return {title:recentExit.reviewRequired?'离场待复核':'训练已结束',time:hm(recentExit.exitAt),
+    note:dayLabel(recentExit.exitAt,now)+' 离场',action:'查看账单'}
   if(visit){
-    const timer=timerState(visit.authorizedEndAt,now)
+    const timer=timerState(visit.authorizedEndAt,now,visit.exitGraceMinutes)
     return {title:'训练中 · '+timer.title,time:timer.time,note:relativeTime(now,visit.authorizedEndAt)+' 结束',action:'查看训练',hint:timer.hint}
   }
   if(due)return {title:'待结算',time:money(due.bill.remainingCent),note:dayLabel(due.visit.exitAt,now)+' '+hm(due.visit.exitAt)+' 离场',action:'完成结算'}

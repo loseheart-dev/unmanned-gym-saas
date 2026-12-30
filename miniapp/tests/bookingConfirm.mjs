@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {bookingTime,canPay,overtimeRule,paymentOptions,refreshSelection} from '../src/bookingConfirm.mjs'
-import {bundle} from '../src/experience.mjs'
+import {bookingTime,canPay,overtimeRule,paymentOptions,bookingDates,switchSchedule,refreshSelection} from '../src/bookingConfirm.mjs'
+import {bundle,extensionSlot,selectRange} from '../src/experience.mjs'
 
 const now=Date.parse('2026-12-18T14:30:00Z')
 const at=n=>new Date(now+n*60000).toISOString()
@@ -42,6 +42,28 @@ test('月卡不显示扣次，待支付订单只能确认原权益或原计费�
     [['WALLET','¥18.88',true],['MOCK','¥18.88',false]])
 })
 
+test('快速测试续时按父订单匹配，刷新、下单和恢复待支付均只展示模拟支付',()=>{
+  const parent='8800000000000000001'
+  const ordinary={...items[0],storeId:'7'}
+  const slot={...ordinary,id:'11',studioQuickParent:parent}
+  const visit={status:'IN_STORE',storeId:'7',authorizedEndAt:slot.startAt,lastOrderId:parent}
+  const extension=extensionSlot(visit,[ordinary,slot],now,false).slot
+  assert.equal(extension,slot)
+  assert.equal(extensionSlot({...visit,lastOrderId:'12'},[slot],now,false).slot,undefined)
+  const month={...card,id:'9',cardType:'MONTH_CARD',remainingCount:null}
+  const ids=(s,o={})=>paymentOptions([card,month],'8',s,o,5000,now).map(c=>c.id)
+  assert.deepEqual(ids(extension),['MOCK'])
+  const refreshed=refreshSelection([{...slot,priceCent:1888}],extension,now)
+  assert.deepEqual(ids(refreshed),['MOCK'])
+  assert.equal(refreshSelection([{...slot,studioQuickParent:undefined}],extension,now),null)
+  const resumed={...pending,ruleSnapshot:{studioQuickParent:parent}}
+  assert.deepEqual(ids(refreshed,resumed),['MOCK'])
+  assert.deepEqual(ids({startAt:slot.startAt,endAt:slot.endAt},resumed),['MOCK'])
+  const normal=extensionSlot(visit,[ordinary],now,false).slot
+  assert.deepEqual(ids(normal),[card.id,month.id,'WALLET','MOCK'])
+  assert.deepEqual(ids(normal,pending),['WALLET','MOCK'])
+})
+
 test('支付截止、时段开始和已完成状态阻止重复支付',()=>{
   assert.ok(canPay(pair,{},now))
   assert.ok(canPay(pair,pending,now))
@@ -62,4 +84,25 @@ test('超时费按门店或订单快照展示，缺失金额不填默认数值',
   assert.match(overtimeRule({overtimePriceCent:75,overtimeCapCent:2599}),/¥0\.75.*¥25\.99/)
   assert.equal(overtimeRule({overtimePriceCent:75,overtimeCapCent:0}),'超时不收费。')
   assert.doesNotMatch(overtimeRule({}),/¥|undefined/)
+})
+
+test('23 点切到次日连选至 02 点，往返切日不丢段、不重复计价',()=>{
+  const today='2026-12-18',tomorrow='2026-12-19'
+  const [a,b]=items,c={...b,id:'2',startAt:b.endAt,endAt:at(210)}
+  assert.deepEqual(bookingDates(a),[today])
+  const next=switchSchedule([a],[a.id],tomorrow,[b,c],now)
+  const two=selectRange(next.items,next.ids,b,now)
+  const ids=selectRange(next.items,two,c,now)
+  assert.deepEqual(ids,['0','1','2'])
+  const back=switchSchedule(next.items,ids,today,[a],now)
+  const chosen=bundle(back.items,back.ids)
+  assert.deepEqual(bookingDates(chosen),[today,tomorrow])
+  assert.equal(chosen.priceCent,5100)
+  assert.equal(bookingTime(chosen,now).minutes,180)
+  assert.equal(bookingTime(chosen,now).end,'02:00')
+  assert.deepEqual(selectRange(back.items,back.ids,a,now),['1','2'])
+  assert.equal(refreshSelection([a,b,{...c,remaining:0}],chosen,now),null)
+  assert.equal(refreshSelection([a,b,{...c,priceCent:2000}],chosen,now).priceCent,5300)
+  assert.deepEqual(switchSchedule([a],[a.id],tomorrow,[c],now).ids,[])
+  assert.deepEqual(switchSchedule([a],[a.id],tomorrow,[{...b,remaining:0}],now).ids,[])
 })

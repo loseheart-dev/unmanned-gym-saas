@@ -39,6 +39,14 @@ export function validVisit(current,expected){
   return current.status==='IN_STORE'?current.exitAt==null:
     current.status==='LEFT'&&Date.parse(current.exitAt)>=Date.parse(current.entryAt)
 }
+// Only refresh an active timer or a pending bill. Old responses cannot re-open an ended visit.
+export function visitChange(previous,current){
+  if(!validVisit(current,previous))return ''
+  if(previous.status==='IN_STORE'&&current.status==='LEFT')return 'ended'
+  if(previous.status!==current.status)return ''
+  if(previous.status==='LEFT')return previous.reviewRequired&&!current.reviewRequired?'reviewed':''
+  return current.authorizedEndAt!==previous.authorizedEndAt||current.exitGraceMinutes!==previous.exitGraceMinutes?'extended':''
+}
 export function validSettlement(bill,visit){
   return !!visit?.id&&bill?.visitId===visit.id&&bill.isEstimate===(visit.status==='IN_STORE')&&
     Number.isSafeInteger(bill.remainingCent)&&bill.remainingCent>=0

@@ -7,11 +7,25 @@ export function range(start,end){
 export function available(slot,now){
   return slot.bookable!==false && slot.status==='OPEN' && slot.remaining>0 && Date.parse(slot.startAt)>now
 }
-export function timerState(end,now){
+export function timerState(end,now,exitGraceMinutes=0){
   const delta=Date.parse(end)-now
   if(!Number.isFinite(delta))return {title:'结束时间待确认',time:'—'}
-  return {title:delta<0?'已超时':'剩余时间',time:clock(Math.abs(delta)),urgent:delta<=600000,
-    hint:delta<0?'已超过预约时间，请及时离场并核对结算。':delta<=600000?'即将结束，请安排离场。超时将按分钟计费。':''}
+  const grace=exitGraceMinutes*60000
+  if(delta<=0&&grace>0&&delta+grace>=0){
+    return {title:'离场宽限剩余',time:clock(delta+grace),urgent:true,hint:'请在宽限结束前离场并结束锻炼。'}
+  }
+  if(delta<0)return {title:'已超时',time:clock(-delta-grace),urgent:true,hint:'请及时离场并核对结算。'}
+  const hint=grace?'结束后有 '+exitGraceMinutes+' 分钟离场宽限。':'即将结束，请安排离场。超时将按分钟计费。'
+  return {title:'剩余时间',time:clock(delta),urgent:delta<=600000,hint:delta<=600000?hint:''}
+}
+
+export function occupancyText(store,withCapacity=false){
+  const n=store?.estimatedOccupancy
+  if(!Number.isInteger(n)||n<0||store.occupancySource==='UNKNOWN')return ''
+  const label='在场 '+n+' 人'
+  const available=store.availableCapacity
+  if(!withCapacity||!Number.isInteger(available))return label
+  return label+(available>0?' · 空余 '+available+' 位':' · 已满员')
 }
 export function cancellation(o){
   if(o.status==='CANCEL_PENDING')return o.cancelStage==='REVOKE_PENDING'?'正在收回通行权限，退款或返卡尚未完成':'取消处理中，请稍后刷新查看结果'
@@ -52,7 +66,9 @@ export function extensionSlot(visit,slots,now,paused){
   const end=Date.parse(visit.authorizedEndAt)
   if(visit.status!=='IN_STORE'||!(end>now))return {reason:'已到离场时间，无法续时'}
   if(paused)return {reason:'场馆暂停入场，暂不能续时'}
-  const slot=slots.find(s=>s.storeId===visit.storeId&&Date.parse(s.startAt)===end)
+  const adjacent=slots.filter(s=>s.storeId===visit.storeId&&Date.parse(s.startAt)===end)
+  const slot=adjacent.find(s=>s.studioQuickParent!=null&&s.studioQuickParent===visit.lastOrderId)
+    ||adjacent.find(s=>s.studioQuickParent==null)
   if(!slot)return {reason:'没有相连的下一时段'}
   if(!available(slot,now))return {reason:slot.remaining===0?'下一时段已约满':'下一时段暂不可约'}
   return {slot}

@@ -1,3 +1,4 @@
+import {networkMessage} from './network.mjs'
 // #ifdef H5
 import { simulate } from './demo.mjs'
 // #endif
@@ -9,7 +10,6 @@ defaultBase='http://127.0.0.1:8080'
 export const base = (__VITE_API_BASE__ || defaultBase).replace(/\/$/,'')
 export const demo = !base
 export const localMember = /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(base) && __VITE_MONO_LOCAL__==='1'
-// #ifdef H5
 export function localLogin(){
   if(!localMember) throw Error('当前登录方式不可用')
   return new Promise((resolve,reject)=>uni.request({
@@ -19,11 +19,10 @@ export function localLogin(){
     fail(){reject(Error('暂时无法连接登录服务'))}
   }))
 }
-// #endif
 let key = 'mono:'+ (base || 'demo')
 // #ifdef MP-WEIXIN
 // 旧版调试包可能缓存了模拟会员令牌，微信登录独立使用新的会话键。
-key = 'mono:wechat:'+base
+key = (localMember?'mono:preview:':'mono:wechat:')+base
 // #endif
 export const token = () => uni.getStorageSync(key)
 export function save(value) {
@@ -57,9 +56,9 @@ export function request(path,data,method=data ? 'POST':'GET') {
         else if(path==='/auth/wechat-login')reject(Error(statusCode===401?'微信授权已失效，请重新登录':'微信登录暂不可用，请稍后重试'))
         else reject(Object.assign(new Error(path.endsWith('/studio-password')&&statusCode===404?'临时密码尚未生效或已使用，可扫码入场':path.endsWith('/secret')&&statusCode===404?'当前服务未提供临时密码，请扫码入场':body?.message || '请求失败 '+statusCode),{statusCode}))
       },
-      fail() {
+      fail(err) {
         if(header['Idempotency-Key']) retries.set(signature,id)
-        reject(new Error('网络连接失败，请检查服务地址后重试'))
+        reject(new Error(networkMessage(err?.errMsg)))
       }
     })
   })
